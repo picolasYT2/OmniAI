@@ -1,0 +1,14 @@
+.git
+.env
+.env.*
+!.env.example
+data
+session
+**/session
+**/__pycache__
+.pytest_cache
+.venv
+node_modules
+source.zip
+*.zip
+.codex

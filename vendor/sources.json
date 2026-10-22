@@ -1,0 +1,14 @@
+{
+  "gemini": {
+    "repository": "https://github.com/HanaokaYuzu/Gemini-API.git",
+    "commit": "1ad0d4a93e505e77c79769d78ef2997641f973c8"
+  },
+  "qwen": {
+    "repository": "https://github.com/YuJunZhiXue/qwen2API.git",
+    "commit": "799e975800016e666024a6ff513bf48cf2244b2b"
+  },
+  "deepseek": {
+    "repository": "https://github.com/sums001/Deepseek-API.git",
+    "commit": "14d6227d2f0104038677872984eaddee59937e0e"
+  }
+}
