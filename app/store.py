@@ -1,4 +1,6 @@
-"""Persist only key hashes and aggregate usage; never prompts or responses."""
+"""Persist key hashes, aggregate usage and encrypted OAuth state; never chat text."""
+import base64
+import json
 import hashlib
 import secrets
 import sqlite3
@@ -9,6 +11,7 @@ from pathlib import Path
 
 class Store:
     def __init__(self, settings):
+        self.auth_key = settings.admin_key
         self.pg = bool(settings.database_url)
         self.url = settings.database_url
         self.path = Path(settings.data_dir) / 'omni.sqlite3'
@@ -24,6 +27,7 @@ class Store:
                 started DOUBLE PRECISION NOT NULL, status TEXT NOT NULL,
                 duration DOUBLE PRECISION NOT NULL DEFAULT 0)''')
             db.execute('CREATE INDEX IF NOT EXISTS calls_key_time ON calls (key_id, started)')
+            db.execute('CREATE TABLE IF NOT EXISTS provider_auth (id TEXT PRIMARY KEY, ciphertext TEXT NOT NULL)')
     @contextmanager
     def connection(self):
         with self.lock:
@@ -88,3 +92,23 @@ class Store:
             summary['models'] = [dict(r) for r in db.execute('SELECT model, COUNT(*) AS requests FROM calls WHERE '+where+' GROUP BY model ORDER BY requests DESC',args).fetchall()]
             summary['recent'] = [dict(r) for r in db.execute('SELECT model,started,status,duration FROM calls WHERE '+where+' ORDER BY started DESC LIMIT 12',args).fetchall()]
             return summary
+
+    def auth_cipher(self):
+        from cryptography.fernet import Fernet
+        if len(self.auth_key)<32:
+            raise ValueError('OMNI_ADMIN_KEY is required to persist provider credentials')
+        key=base64.urlsafe_b64encode(hashlib.sha256(('omni-provider-auth:'+self.auth_key).encode()).digest())
+        return Fernet(key)
+    def load_auth(self, cache_id):
+        with self.connection() as db:
+            row=db.execute('SELECT ciphertext FROM provider_auth WHERE id=?',(cache_id,)).fetchone()
+        if row is None:
+            return None
+        try:
+            return json.loads(self.auth_cipher().decrypt(row['ciphertext'].encode()))
+        except Exception:
+            raise RuntimeError('No se pudo leer el estado OAuth. Restaurá OMNI_ADMIN_KEY o iniciá una sesión nueva.') from None
+    def save_auth(self, cache_id, state):
+        ciphertext=self.auth_cipher().encrypt(json.dumps(state).encode()).decode()
+        with self.connection() as db:
+            db.execute('INSERT INTO provider_auth (id,ciphertext) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET ciphertext=excluded.ciphertext',(cache_id,ciphertext))

@@ -22,3 +22,14 @@ OmniAI Hub 1.0 — Picolas — 22/10/2026.
 - Dispositivos móviles físicos y navegadores distintos al usado para la revisión visual. Se incluye CSS adaptable.
 
 Los adaptadores dependen de webs no oficiales; sus protocolos, sesiones, cuotas y disponibilidad pueden cambiar. No se incluyen respuestas simuladas en la aplicación entregada.
+
+## Actualización de autenticación — 23/10/2026
+
+- 31 pruebas aprobadas (10 previas y 21 casos nuevos, contando parametrizaciones).
+- Qwen: intercambio OAuth con refresh_token, renovación antes del vencimiento, rotación conservada y cifrada en la base, recuperación tras reiniciar, un solo refresh ante concurrencia, un reintento ante 401 y rechazo de destinos resource_url no admitidos. No se envían credenciales a destinos arbitrarios ni se muestran errores upstream con secretos.
+- DeepSeek: cookie ds_session_id enviada como Cookie, canje de sesión validado por códigos HTTP y de negocio, Bearer userToken opcional, cache, renovación previa a emitir texto y rechazo explícito cuando la cookie sola no permite autenticación.
+- Los bridges externos, el método QWEN_ACCOUNT_1 y DEEPSEEK_SESSION_JSON se conservan. No se agregaron credenciales reales.
+- Catálogo OAuth consultado al recurso, o IDs configurados explícitamente si no ofrece /models; no se inventan modelos.
+- Dependencias verificadas con pip check, sintaxis Python compilada y git diff --check correcto.
+- Las pruebas usan transportes HTTP simulados y credenciales ficticias. No se realizaron inferencias ni renovaciones con cuentas reales, ni despliegue en Render. No se verificó PostgreSQL real en esta actualización; el almacenamiento cifrado se probó con SQLite.
+- Se corrigió la asociación solicitada: ds_session_id es de DeepSeek; el flujo refresh_token implementado es el OAuth de Qwen Code. No se implementó un OAuth refresh_token de DeepSeek ni ds_session_id para Qwen.

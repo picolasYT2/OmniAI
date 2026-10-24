@@ -8,21 +8,17 @@ from pathlib import Path
 import httpx
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 from .config import ROOT
+from .session_auth import ProviderError, QwenOAuth, DeepSeekSessionAuth
 
 sys.path.insert(0, str(ROOT / 'vendor/gemini/src'))
 sys.path.insert(0, str(ROOT / 'vendor/deepseek'))
-
-class ProviderError(Exception):
-    def __init__(self, message, code=503):
-        self.message, self.code = message, code
-
 
 def transcript(messages):
     # Stateless replay: never share upstream conversation ids among API keys.
     return '\n\n'.join(f"[{m['role'].upper()}]\n{m['content']}" for m in messages)
 
 class Providers:
-    def __init__(self, settings):
+    def __init__(self, settings, store=None):
         self.settings = settings
         self.gemini = None
         self.gemini_lock = asyncio.Lock()
@@ -34,9 +30,11 @@ class Providers:
         self.deepseek_url = os.getenv('DEEPSEEK_BASE_URL','').rstrip('/')
         self.deepseek_key = os.getenv('DEEPSEEK_UPSTREAM_KEY','')
         self.deepseek_lock = asyncio.Lock()
+        self.qwen_oauth = QwenOAuth(self.http,os.environ['QWEN_REFRESH_TOKEN'],store) if os.getenv('QWEN_REFRESH_TOKEN') and not self.qwen_url else None
+        self.deepseek_auth = DeepSeekSessionAuth(self.http)
     async def start(self):
         binary = os.getenv('QWEN_BINARY','/usr/local/bin/qwen2api')
-        if not self.qwen_url and os.getenv('QWEN_ACCOUNT_1') and Path(binary).exists():
+        if not self.qwen_url and not self.qwen_oauth and os.getenv('QWEN_ACCOUNT_1') and Path(binary).exists():
             self.qwen_key = secrets.token_urlsafe(32)
             # Do not expose unrelated provider or database secrets to the subprocess.
             env = {k:v for k,v in os.environ.items() if k in ('PATH','HOME','LANG','SSL_CERT_FILE','HTTP_PROXY','HTTPS_PROXY','NO_PROXY') or k.startswith('QWEN_ACCOUNT_')}
@@ -67,8 +65,8 @@ class Providers:
     def status(self):
         return [
             dict(id='gemini',name='Gemini',configured=bool(os.getenv('GEMINI_SECURE_1PSID')),source='HanaokaYuzu/Gemini-API',requirement='GEMINI_SECURE_1PSID y GEMINI_SECURE_1PSIDTS'),
-            dict(id='qwen',name='Qwen',configured=bool(self.qwen_url),source='YuJunZhiXue/qwen2API',requirement='QWEN_ACCOUNT_1 (token de tu cuenta) o QWEN_BASE_URL'),
-            dict(id='deepseek',name='DeepSeek',configured=bool(self.deepseek_url or os.getenv('DEEPSEEK_SESSION_JSON')),source='sums001/Deepseek-API',requirement='DEEPSEEK_SESSION_JSON o DEEPSEEK_BASE_URL'),
+            dict(id='qwen',name='Qwen',configured=bool(self.qwen_url or self.qwen_oauth),source='QwenLM/qwen-code (OAuth) / YuJunZhiXue/qwen2API',requirement='QWEN_REFRESH_TOKEN (OAuth), QWEN_ACCOUNT_1 o QWEN_BASE_URL'),
+            dict(id='deepseek',name='DeepSeek',configured=bool(self.deepseek_url or os.getenv('DEEPSEEK_SESSION_JSON') or os.getenv('DEEPSEEK_DS_SESSION_ID') or os.getenv('DEEPSEEK_USER_TOKEN')),source='sums001/Deepseek-API',requirement='DEEPSEEK_DS_SESSION_ID (+ DEEPSEEK_USER_TOKEN si se requiere), DEEPSEEK_SESSION_JSON o DEEPSEEK_BASE_URL'),
         ]
     async def get_gemini(self):
         if not os.getenv('GEMINI_SECURE_1PSID'):
@@ -95,16 +93,32 @@ class Providers:
                             client = await self.get_gemini()
                             items = [dict(id=m.model_name,name=m.display_name) for m in client.list_models() or [] if m.is_available]
                     elif pid == 'deepseek' and not self.deepseek_url:
-                        self.session()
+                        if os.getenv('DEEPSEEK_DS_SESSION_ID') or os.getenv('DEEPSEEK_USER_TOKEN'):
+                            await self.deepseek_auth.session()
+                        else:
+                            self.session()
                         items = [dict(id='deepseek-chat',name='DeepSeek · Instant'),dict(id='deepseek-expert',name='DeepSeek · Expert')]
+                    elif pid == 'qwen' and self.qwen_oauth:
+                        key,url = await self.qwen_oauth.credentials()
+                        configured = [x.strip() for x in os.getenv('QWEN_OAUTH_MODELS','').split(',') if x.strip()]
+                        if configured:
+                            items = [dict(id=x,name=x) for x in configured]
+                        else:
+                            response = await self.http.get(url+'/models',headers={'Authorization':'Bearer '+key})
+                            if response.status_code in (404,405):
+                                raise ProviderError('Tu acceso OAuth no ofrece catálogo. Configurá QWEN_OAUTH_MODELS con los IDs de tu cuenta.')
+                            response.raise_for_status()
+                            items = response.json()['data']
                     else:
                         url,key = (self.qwen_url,self.qwen_key) if pid=='qwen' else (self.deepseek_url,self.deepseek_key)
                         response = await self.http.get(url+'/models',headers={'Authorization':'Bearer '+key})
                         response.raise_for_status()
                         items = response.json()['data']
                     parsed = [dict(id=pid+'/'+x['id'],object='model',created=0,owned_by=pid,name=x.get('name',x['id'])) for x in items]
-                    state = 'configured' if pid=='deepseek' and not self.deepseek_url else 'reachable'
+                    state = 'configured' if (pid=='deepseek' and not self.deepseek_url) or (pid=='qwen' and self.qwen_oauth and os.getenv('QWEN_OAUTH_MODELS')) else 'reachable'
                     return parsed,{**provider,'state':state,'detail':f'{len(parsed)} modelos; la respuesta real depende de la sesión y la cuota'}
+            except ProviderError as exc:
+                return [],{**provider,'state':'error','detail':exc.message}
             except Exception:
                 return [],{**provider,'state':'error','detail':'No se pudo consultar. Revisá credenciales, sesión y conexión.'}
         results = await asyncio.gather(*(one(p) for p in self.status()))
@@ -135,50 +149,68 @@ class Providers:
                     if part.text_delta:
                         yield part.text_delta
         elif provider=='qwen' or self.deepseek_url:
-            url,key = (self.qwen_url,self.qwen_key) if provider=='qwen' else (self.deepseek_url,self.deepseek_key)
+            oauth = self.qwen_oauth if provider=='qwen' else None
+            if oauth:
+                key,url = await oauth.credentials()
+            else:
+                url,key = (self.qwen_url,self.qwen_key) if provider=='qwen' else (self.deepseek_url,self.deepseek_key)
             if not url:
-                raise ProviderError('Qwen necesita QWEN_ACCOUNT_1 o un QWEN_BASE_URL configurado.')
+                raise ProviderError('Qwen necesita QWEN_REFRESH_TOKEN, QWEN_ACCOUNT_1 o QWEN_BASE_URL.')
             payload = {k:v for k,v in body.items() if v is not None}
             payload.update(model=model,stream=True)
-            async with self.http.stream('POST',url+'/chat/completions',json=payload,headers={'Authorization':'Bearer '+key}) as response:
-                if response.status_code>=400:
-                    code = response.status_code if response.status_code in (400,404,429) else 503
-                    raise ProviderError('El proveedor rechazó la solicitud. Revisá modelo, sesión o cuota.',code)
-                saw_done, saw_text = False, False
-                async for line in response.aiter_lines():
-                    if not line.startswith('data:'):
+            for attempt in range(2):
+                async with self.http.stream('POST',url+'/chat/completions',json=payload,headers={'Authorization':'Bearer '+key}) as response:
+                    if response.status_code==401 and oauth and attempt==0:
+                        key,url = await oauth.credentials(rejected_token=key)
                         continue
-                    data = line[5:].strip()
-                    if data=='[DONE]':
-                        saw_done=True; break
-                    try:
-                        event=json.loads(data)
-                    except ValueError:
-                        raise ProviderError('El proveedor envió un evento inválido.',502)
-                    if event.get('error'):
-                        raise ProviderError('El proveedor interrumpió la generación.',502)
-                    for choice in event.get('choices',[]):
-                        delta=choice.get('delta',{}).get('content')
-                        if delta:
-                            saw_text=True
-                            yield delta
-                if not saw_done or not saw_text:
-                    raise ProviderError('El proveedor cerró la respuesta sin completarla.',502)
+                    if response.status_code>=400:
+                        code = response.status_code if response.status_code in (400,404,429) else 503
+                        raise ProviderError('El proveedor rechazó la solicitud. Revisá modelo, sesión o cuota.',code)
+                    saw_done, saw_text = False, False
+                    async for line in response.aiter_lines():
+                        if not line.startswith('data:'):
+                            continue
+                        data = line[5:].strip()
+                        if data=='[DONE]':
+                            saw_done=True; break
+                        try:
+                            event=json.loads(data)
+                        except ValueError:
+                            raise ProviderError('El proveedor envió un evento inválido.',502)
+                        if event.get('error'):
+                            raise ProviderError('El proveedor interrumpió la generación.',502)
+                        for choice in event.get('choices',[]):
+                            delta=choice.get('delta',{}).get('content')
+                            if delta:
+                                saw_text=True
+                                yield delta
+                    if not saw_done or not saw_text:
+                        raise ProviderError('El proveedor cerró la respuesta sin completarla.',502)
+                    break
         else:
             if any(body.get(k) is not None for k in ('temperature','max_tokens')):
                 raise ProviderError('DeepSeek web no aplica temperature ni max_tokens. Omití esos parámetros.',400)
             if model not in ('deepseek-chat','deepseek-expert'):
                 raise ProviderError('Modelo DeepSeek desconocido.',404)
-            if not os.getenv('DEEPSEEK_SESSION_JSON'):
-                raise ProviderError('DeepSeek necesita DEEPSEEK_SESSION_JSON en Render.')
+            simplified = bool(os.getenv('DEEPSEEK_DS_SESSION_ID') or os.getenv('DEEPSEEK_USER_TOKEN'))
+            if not simplified and not os.getenv('DEEPSEEK_SESSION_JSON'):
+                raise ProviderError('Configurá DEEPSEEK_DS_SESSION_ID y DEEPSEEK_USER_TOKEN, o DEEPSEEK_SESSION_JSON.')
             from deepseek.client import DeepSeekClient
-            session=self.session()
             async with self.deepseek_lock:
-                client=await run_in_threadpool(lambda: DeepSeekClient(session,allow_interactive=False))
-                client._http.timeout=httpx.Timeout(self.settings.timeout,read=min(30,self.settings.timeout),connect=15)
-                try:
-                    iterator=await run_in_threadpool(lambda: iter(client.stream(transcript(body['messages']),model='expert' if model=='deepseek-expert' else 'default',thinking=body.get('thinking',False),search=body.get('search',False))))
-                    async for text in iterate_in_threadpool(iterator):
-                        yield text
-                finally:
-                    await run_in_threadpool(client.close)
+                for attempt in range(2):
+                    session = await self.deepseek_auth.session(force=attempt>0) if simplified else self.session()
+                    client=await run_in_threadpool(lambda: DeepSeekClient(session,allow_interactive=False))
+                    client._http.timeout=httpx.Timeout(self.settings.timeout,read=min(30,self.settings.timeout),connect=15)
+                    emitted = False
+                    try:
+                        iterator=await run_in_threadpool(lambda: iter(client.stream(transcript(body['messages']),model='expert' if model=='deepseek-expert' else 'default',thinking=body.get('thinking',False),search=body.get('search',False))))
+                        async for text in iterate_in_threadpool(iterator):
+                            emitted = True
+                            yield text
+                        break
+                    except (httpx.HTTPStatusError,RuntimeError) as exc:
+                        unauthorized = (isinstance(exc,httpx.HTTPStatusError) and exc.response.status_code==401) or (isinstance(exc,RuntimeError) and ('Authorization Failed' in str(exc) or '40003' in str(exc)))
+                        if not (simplified and unauthorized and attempt==0 and not emitted):
+                            raise
+                    finally:
+                        await run_in_threadpool(client.close)

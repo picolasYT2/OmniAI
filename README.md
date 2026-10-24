@@ -38,6 +38,19 @@ GEMINI_SECURE_1PSIDTS=valor_de___Secure-1PSIDTS
 
 Se consultan los modelos disponibles en tu cuenta, sin fijar una lista antigua. El cliente intenta refrescar las cookies durante la ejecución. Después de un reinicio o una expiración puede ser necesario actualizar los valores de Render. Cookies y archivos temporales del cliente no se guardan en PostgreSQL.
 
+### Qwen OAuth — refresh_token
+
+La opción nueva usa **`QWEN_REFRESH_TOKEN`**, del flujo OAuth de [Qwen Code](https://github.com/QwenLM/qwen-code), en lugar de copiar un token de acceso de corta duración. No es una cookie de DeepSeek. No se acepta cualquier valor llamado `refresh_token` de otro flujo.
+
+1. Iniciá sesión en Qwen Code con tu propia cuenta mediante su comando `/auth`.
+2. Abrí el archivo de credenciales creado por Qwen Code: Windows `%USERPROFILE%\.qwen\oauth_creds.json`; Linux/macOS `~/.qwen/oauth_creds.json`.
+3. Copiá únicamente el campo `refresh_token` y agregalo en Render como `QWEN_REFRESH_TOKEN`.
+4. Dejá `QWEN_BASE_URL` vacío para usar OAuth. Si está definido, tiene prioridad. OAuth tiene prioridad sobre el bridge interno `QWEN_ACCOUNT_1`.
+
+OmniAI intercambia esa credencial en `https://chat.qwen.ai/api/v1/oauth2/token`, usa el access token solo en los dominios de Qwen/DashScope admitidos y renueva antes del vencimiento. Un 401 de chat permite un único reintento antes de recibir texto; no se repiten respuestas parciales. Las rotaciones se guardan cifradas con Fernet en la misma base de datos, usando una clave derivada de `OMNI_ADMIN_KEY`. Conservá esa clave admin entre despliegues: si la cambiás, necesitás una nueva sesión OAuth para regenerar el estado cifrado. El despliegue previsto sigue siendo un solo proceso/instancia; no coordina rotaciones OAuth entre réplicas.
+
+Se intenta consultar `/models` del recurso OAuth. Si tu plan no ofrece ese endpoint, configurá `QWEN_OAUTH_MODELS` con los IDs reales de tu cuenta, separados por comas. Esos modelos se muestran como configurados; no se inventa una lista ni se garantiza acceso a los modelos de la web. OAuth y Qwen web son servicios con cuotas y catálogos distintos.
+
 ### Qwen — YuJunZhiXue/qwen2API
 
 El Dockerfile descarga y compila una revisión fija del backend Go del repositorio. Se adapta su escucha para usar únicamente `127.0.0.1:7861`, y la API pública de OmniAI se conecta a él con una clave interna aleatoria. No se expone su panel de administración.
@@ -57,9 +70,31 @@ QWEN_UPSTREAM_KEY=clave_del_bridge
 
 La configuración externa tiene prioridad sobre `QWEN_ACCOUNT_1`. Su dirección debe ser accesible desde Render y controlada por vos.
 
-### DeepSeek — sums001/Deepseek-API
+### DeepSeek — ds_session_id y userToken
 
-Incluye el cliente upstream MIT y su módulo WASM. No intenta abrir un navegador ni realizar el login en Render.
+La opción nueva evita tener que generar `session.json` con Playwright. Usa **`DEEPSEEK_DS_SESSION_ID`**, que corresponde a la cookie `ds_session_id` de **DeepSeek**, no de Qwen.
+
+1. En tu computadora, iniciá sesión en `https://chat.deepseek.com`.
+2. F12 → Application → Cookies → dominio de DeepSeek → copiá el valor de `ds_session_id`, sin `ds_session_id=`.
+3. Pegalo en Render como `DEEPSEEK_DS_SESSION_ID`.
+4. Si DeepSeek exige también autorización Bearer, F12 → Application → Local Storage → copiá `userToken` (el valor interno o el JSON con campo `value`) a `DEEPSEEK_USER_TOKEN`.
+5. Si tu sesión necesita más cookies, copiá su encabezado Cookie a `DEEPSEEK_COOKIES`. Podés indicar el User-Agent de esa sesión en `DEEPSEEK_USER_AGENT`.
+
+```dotenv
+DEEPSEEK_DS_SESSION_ID=VALOR_DE_TU_COOKIE
+DEEPSEEK_USER_TOKEN=VALOR_DE_TU_USERTOKEN
+# Opcionales, según tu sesión:
+DEEPSEEK_COOKIES=
+DEEPSEEK_USER_AGENT=
+```
+
+La app consulta `/api/v0/users/current` con esas credenciales y exige un resultado válido con token. **La cookie sola puede no alcanzar**: si el proveedor exige userToken o una verificación adicional, se informa el error y no se marca la sesión como válida. Nunca se usa el valor de la cookie como si fuera un Bearer. Se cachea el token derivado durante 15 minutos y se permite una renovación tras un error de autenticación antes de emitir texto. No se automatizan verificaciones interactivas. No hay una implementación de OAuth refresh_token para DeepSeek en este adaptador.
+
+Prioridad: `DEEPSEEK_BASE_URL` → credenciales simplificadas → `DEEPSEEK_SESSION_JSON`. Los métodos anteriores siguen disponibles. Si hay credenciales simplificadas definidas pero incorrectas, se informa el fallo; no se cambia silenciosamente de cuenta.
+
+#### Método anterior: archivo de sesión
+
+Se conserva el cliente upstream MIT y su módulo WASM. Para usar el método anterior, dejá vacías las credenciales simplificadas y proporcioná `DEEPSEEK_SESSION_JSON`.
 
 En tu computadora, con Python 3.11+:
 
@@ -141,9 +176,9 @@ Usá las claves de proyecto en el servidor de tus aplicaciones. Para Soluna u ot
 
 ## Datos y seguridad de operación
 
-`DATABASE_URL` mantiene claves y métricas en PostgreSQL, por ejemplo Neon. En Render es obligatoria por defecto para que un redeploy no elimine claves. SQLite queda disponible para desarrollo local. No se incluyen credenciales reales en el ZIP.
+`DATABASE_URL` mantiene claves, métricas y el estado OAuth cifrado en PostgreSQL, por ejemplo Neon. En Render es obligatoria por defecto para que un redeploy no elimine claves. SQLite queda disponible para desarrollo local. No se incluyen credenciales reales en el ZIP.
 
-Las claves de proyecto se muestran una vez y se guardan como hashes SHA-256 de tokens aleatorios de alta entropía. El panel usa autenticación Bearer; el token vive en memoria de la pestaña, sin localStorage ni cookies. La clave de administración se mantiene en Environment de Render. No se guardan prompts ni respuestas en la base principal: solo ID de clave, modelo, inicio, estado y duración, durante 30 días. Los proveedores/bridges tienen su propio historial y registros; el backend Qwen upstream puede escribir artefactos en `data/qwen` y `data/qwen-logs` del contenedor. Usá cuentas y claves para proyectos de confianza.
+Las claves de proyecto se muestran una vez y se guardan como hashes SHA-256 de tokens aleatorios de alta entropía. El panel usa autenticación Bearer; el token vive en memoria de la pestaña, sin localStorage ni cookies. La clave de administración se mantiene en Environment de Render. No se guardan prompts ni respuestas en la base principal. Las métricas incluyen ID de clave, modelo, inicio, estado y duración durante 30 días. El estado de renovación OAuth se guarda en otra tabla, cifrado con una clave derivada de OMNI_ADMIN_KEY. Los proveedores/bridges tienen su propio historial y registros; el backend Qwen upstream puede escribir artefactos en `data/qwen` y `data/qwen-logs` del contenedor. Usá cuentas y claves para proyectos de confianza.
 
 Los límites por minuto y día UTC se contabilizan antes de generar, incluidos los intentos fallidos. PostgreSQL bloquea por clave para coordinar esas cuotas entre instancias. El tope de concurrencia corresponde a cada proceso; Gemini y DeepSeek directo serializan solicitudes por cuenta. El despliegue incluido usa un único worker. Existe timeout configurable y heartbeats SSE. Los clientes deben manejar cancelaciones, errores y límites del proveedor.
 
@@ -184,4 +219,4 @@ Las pruebas cubren acceso, permisos admin, hashes, revocación, cuotas persisten
 - [sums001/Deepseek-API](https://github.com/sums001/Deepseek-API): código MIT y licencia preservados en `vendor/deepseek`.
 - [YuJunZhiXue/qwen2API](https://github.com/YuJunZhiXue/qwen2API): backend descargado durante el build. La revisión inspeccionada no incluye un archivo LICENSE; este proyecto no le atribuye una licencia. Revisá los permisos upstream antes de redistribuir su código/binario.
 
-Las revisiones exactas están en `vendor/sources.json`. Qwen recibe únicamente una adaptación del bind a localhost. Gemini y DeepSeek se incluyen sin modificar. El Dockerfile genera `/source.zip` con el código de esta versión para que esté disponible desde la web, incluyendo el backend Qwen usado en la imagen.
+Las revisiones exactas están en `vendor/sources.json`. Qwen recibe únicamente una adaptación del bind a localhost. Gemini y DeepSeek se incluyen sin modificar. El manejo nuevo de credenciales está en `app/session_auth.py`; no se modifica el código de los proveedores. El protocolo OAuth se implementó siguiendo el código de Qwen Code (QwenLM/qwen-code, `packages/core/src/qwen/qwenOAuth2.ts`), sin copiar su implementación. El Dockerfile genera `/source.zip` con el código de esta versión para que esté disponible desde la web, incluyendo el backend Qwen usado en la imagen.

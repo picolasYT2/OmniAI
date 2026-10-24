@@ -65,7 +65,7 @@ def create_app(settings=None,providers=None):
         with app.state.store.connection() as db:
             db.execute('INSERT INTO api_keys (id,name,digest,prefix,created,active,rpm,daily) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET digest=excluded.digest',
                        ('_admin','Consola',hashlib.sha256(settings.admin_key.encode()).hexdigest(),'admin',time.time(),1,60,10000))
-        app.state.providers=providers or Providers(settings)
+        app.state.providers=providers or Providers(settings,store=app.state.store)
         app.state.active=0
         app.state.auth_failures={}
         await app.state.providers.start()
