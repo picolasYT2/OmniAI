@@ -219,7 +219,7 @@ async def complete(request: Request):
         request.state.local_limit = True
         raise APIError(429, "quota_exceeded", "Se agotó la cuota diaria de chat.")
     result, content = await gateway.complete(provider, payload)
-    result["model"] = provider.id
+    result["model"] = result.pop("served_model", provider.id)
     result["object"] = "chat.completion"
     result.setdefault("created", int(time.time()))
     result.setdefault("id", f"chatcmpl-{os.urandom(12).hex()}")

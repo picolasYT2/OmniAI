@@ -8,8 +8,8 @@ const chatNote = byId("chat-note");
 const modelList = byId("model-list");
 const names = [
   ["gemini-guest", "Gemini invitado", "Google · Avasz / HanaokaYuzu", "✦"],
-  ["chatgpt", "ChatGPT", "OpenAI · chatgpt-proxy", "◎"],
-  ["claude-haiku-5.5", "Claude Haiku 5.5", "Anthropic · Duck.ai", "✳"],
+  ["chatgpt", "ChatGPT invitado", "OpenAI · chatgpt-proxy", "◎"],
+  ["claude-haiku", "Claude Haiku", "Anthropic · Duck.ai", "✳"],
   ["deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "DeepSeek · OVHcloud", "◈"],
   ["nemotron-3.5-lightning", "Nemotron 3.5 Lightning", "NVIDIA · Kilo Gateway", "▧"],
 ];
@@ -34,6 +34,7 @@ function stateLabel(state) {
   const labels = {
     available: "Disponible",
     untested: "Sin probar",
+    reported_model: "ID declarado",
     unconfigured: "Sin conexión",
     provider_rate_limit: "Con límite",
     model_unavailable: "No disponible",
@@ -56,8 +57,10 @@ function renderModels() {
     const mark = element("span", "model-icon", model.icon);
     mark.setAttribute("aria-hidden", "true");
     const title = element("span", "model-title", "");
-    title.append(element("span", "model-name", model.name), element("span", "model-vendor", model.provider));
-    const color = model.status === "available" ? "ok" : model.status && model.status !== "untested" ? "failed" : "";
+    title.append(element("span", "model-name", model.model_label ?? model.name),
+      element("span", "model-vendor", model.provider));
+    const errorState = model.status && !["available", "untested", "reported_model"].includes(model.status);
+    const color = model.status === "available" ? "ok" : errorState ? "failed" : "";
     row.append(mark, title, element("span", "state " + color, stateLabel(model.status)));
     row.addEventListener("click", () => {
       modelSelect.value = model.id;
@@ -77,7 +80,11 @@ async function loadStatus() {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error?.message);
     for (const current of data.models) {
-      if (models.has(current.id)) Object.assign(models.get(current.id), current);
+      if (!models.has(current.id)) continue;
+      const model = models.get(current.id);
+      Object.assign(model, { actual_model: null, model_label: null }, current);
+      const option = [...modelSelect.options].find(item => item.value === current.id);
+      if (option) option.textContent = model.model_label ?? model.name;
     }
     byId("models-note").textContent = "El estado se actualiza al consultar un modelo.";
   } catch (error) {
@@ -99,7 +106,8 @@ function renderChat() {
   if (messages.length === 0) history.append(empty);
   for (const message of messages) {
     const block = element("article", "message " + message.role, "");
-    const author = message.role === "user" ? "Vos" : models.get(modelSelect.value).name;
+    const author = message.role === "user" ? "Vos" :
+      message.model ?? models.get(modelSelect.value).name;
     block.append(element("span", "", author), element("p", "", message.content));
     history.append(block);
   }
@@ -108,7 +116,8 @@ function renderChat() {
 
 function updateProviderNote() {
   const model = models.get(modelSelect.value);
-  byId("selected-provider").textContent = model.detail ? model.name + " · " + model.detail : model.provider;
+  const label = model.model_label ?? model.name;
+  byId("selected-provider").textContent = model.detail ? label + " · " + model.detail : model.provider;
 }
 
 function selectModel() {
@@ -164,7 +173,10 @@ byId("chat-form").addEventListener("submit", async event => {
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error?.message || "No se pudo completar la consulta.");
-    current.push({ role: "assistant", content: data.choices[0].message.content });
+    const reported = data.x_omniai?.reported_model;
+    const suffix = data.x_omniai?.model_verified === false ? " (ID declarado)" : "";
+    current.push({ role: "assistant", content: data.choices[0].message.content,
+      model: reported ? reported + suffix : undefined });
     const quota = response.headers.get("X-RateLimit-Remaining");
     quotaNote = quota === null ? quotaNote : "Te quedan " + quota + " consultas de chat hoy.";
   } catch (error) {
