@@ -38,6 +38,7 @@ function stateLabel(state) {
     provider_rate_limit: "Con límite",
     model_unavailable: "No disponible",
     model_mismatch: "Modelo distinto",
+    model_unverified: "Sin confirmar",
     provider_timeout: "Tiempo agotado",
     provider_access_denied: "Acceso rechazado",
   };

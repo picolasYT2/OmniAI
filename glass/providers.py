@@ -18,6 +18,7 @@ class Provider:
     aliases: tuple = ()
     catalog_required: bool = False
     supports_token_cap: bool = True
+    requires_actual_model: bool = False
 
     def matches(self, model):
         return isinstance(model, str) and model.casefold() in {
@@ -38,7 +39,7 @@ def providers():
             Provider("chatgpt", "ChatGPT", "OpenAI · chatgpt-proxy",
                      env("CHATGPT_PROXY_URL", "https://chatgpt-proxy-chi-five.vercel.app/v1"),
                      env("CHATGPT_PROXY_MODEL", "gpt-5-6"), env("CHATGPT_PROXY_KEY"),
-                     catalog_required=True, supports_token_cap=False),
+                     catalog_required=True, supports_token_cap=False, requires_actual_model=True),
             Provider("claude-haiku-5.5", "Claude Haiku 5.5", "Anthropic · Duck.ai",
                      env("DUCKAPI_URL"), "claude-haiku-5-5", env("DUCKAPI_KEY"),
                      ("anthropic/claude-haiku-5.5", "claude-haiku-5.5"),
@@ -151,14 +152,19 @@ class Gateway:
                 if not provider.supports_token_cap:
                     upstream.pop("max_tokens")
                 result, headers = await self.request(provider, "/chat/completions", upstream)
-                reported = headers.get("x-actual-model") or headers.get("x-upstream-model") or result.get("model")
-                if not provider.matches(reported) or not provider.matches(result.get("model")):
+                actual_model = (headers.get("x-actual-model") or headers.get("x-upstream-model")
+                                or result.get("actual_model"))
+                if not provider.matches(result.get("model")) or (actual_model and not provider.matches(actual_model)):
                     raise ProviderError("El proveedor no confirmó el modelo solicitado.",
                                         "model_mismatch", 502)
+                if provider.requires_actual_model and not actual_model:
+                    raise ProviderError("El proxy de ChatGPT no informa qué modelo generó la respuesta.",
+                                        "model_unverified", 502)
                 choices = result.get("choices")
                 if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
                     raise ProviderError("El proveedor devolvió una respuesta vacía.")
-                content = (choices[0].get("message") or {}).get("content") if isinstance(choices[0].get("message"), dict) else None
+                message = choices[0].get("message")
+                content = message.get("content") if isinstance(message, dict) else None
                 if not isinstance(content, str) or not content.strip():
                     raise ProviderError("El proveedor no devolvió texto utilizable.")
             except ProviderError as exc:

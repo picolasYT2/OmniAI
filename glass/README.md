@@ -35,3 +35,5 @@ Generá una clave desde la web y pasala como `Authorization: Bearer TU_CLAVE` a 
 Cada IP tiene un máximo compartido de 5.000 llamadas diarias a la API, el playground, el catálogo de estados y la emisión de claves. Cada clave tiene 250 consultas de chat al día. El chat público tiene 50 consultas y la emisión 10 claves diarias por IP. El reinicio es a medianoche UTC. Las solicitudes de inferencia admitidas que llegan al proveedor consumen cuota incluso si fallan. PostgreSQL conserva los hashes de las claves y los contadores atómicos entre reinicios. El hub no guarda mensajes. Los textos se comparten con el proveedor elegido.
 
 Si DuckAPI no ofrece Haiku 5.5, el hub indica que el modelo no está disponible. Si un proxy devuelve otro ID de modelo, la inferencia se rechaza. La verificación depende de los identificadores expuestos por el proveedor.
+
+El proxy público de ChatGPT puede copiar el ID pedido aunque OpenAI use otro modelo. El hub exige evidencia del modelo real mediante `X-Actual-Model`, `X-Upstream-Model` o `actual_model`. Conectá un despliegue de chatgpt-proxy que exponga esa evidencia para habilitar resultados verificados.
