@@ -5,7 +5,7 @@ El servidor conserva las rutas, las claves de OmniAI Hub y el streaming SSE. Par
 | Modelo de OmniAI Hub | Servicio | Resultado de la prueba real |
 | --- | --- | --- |
 | `gemini/guest` | Gemini en modo invitado, con el flujo anónimo descrito por [Avasz](https://github.com/Avasz/gemini-web-to-openai-proxy) | Respondió sin cookies de cuenta. |
-| `chatgpt/auto` | [lordmacu/chatgpt-proxy](https://github.com/lordmacu/chatgpt-proxy) | Figura como no disponible. No se verificó una URL pública de inferencia; el README muestra la instalación local y el sitio de documentación. |
+| `chatgpt/auto` | [lordmacu/chatgpt-proxy](https://github.com/lordmacu/chatgpt-proxy), [instancia pública](https://chatgpt-proxy-chi-five.vercel.app/health) | Respondió a una solicitud SSE sin credenciales. El panel muestra el estado de las pruebas más recientes. |
 | `deepseek/DeepSeek-V4.1-Flash-1017` | OVH AI Endpoints | Respondió y `model` identificó a la familia DeepSeek. |
 | `nvidia/nemotron-3.5-lightning:free` | Kilo Gateway | Respondió sin clave personal. |
 | `claude/claude-haiku-4-5` | Beta pública de [OpenAPIs](https://github.com/IngARodriguez/openapis) | El proveedor informó mantenimiento. Volvé a probarlo desde **Proveedores**. |

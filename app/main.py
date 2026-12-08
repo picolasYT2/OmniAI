@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 from .config import ROOT, Settings
-from .store import Store
+from .store import Store, FREE_RPM, FREE_DAILY, FREE_KEYS
 from .providers import Providers, ProviderError
 from .public_providers import PublicProviders, MODELS, AUTO
 from .horde import Horde
@@ -43,6 +43,11 @@ class NewKey(BaseModel):
     name: str = Field(min_length=1,max_length=70,pattern=r'.*\S.*')
     rpm: int = Field(default=20,ge=1,le=120)
     daily: int = Field(default=500,ge=1,le=100000)
+
+class AccountCredentials(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    username: str = Field(min_length=3,max_length=24,pattern=r'^[a-zA-Z0-9][a-zA-Z0-9_.-]+$')
+    password: str = Field(min_length=12,max_length=128)
 
 class APIError(Exception):
     def __init__(self,message,status=400,code='invalid_request_error'):
@@ -76,6 +81,8 @@ def create_app(settings=None,providers=None):
             app.state.horde=Horde(app.state.providers.http)
         app.state.active=0
         app.state.auth_failures={}
+        app.state.account_attempts={}
+        app.state.password_slots=asyncio.Semaphore(2)
         await app.state.providers.start()
         try:
             yield
@@ -110,14 +117,16 @@ def create_app(settings=None,providers=None):
         address=request.client.host if request.client else 'unknown'
         now=time.time()
         failures=request.app.state.auth_failures
-        failures[address]=[t for t in failures.get(address,[]) if t>now-60]
         if token and hmac.compare_digest(token.encode(),settings.admin_key.encode()):
             return {'id':'_admin','name':'Consola','rpm':60,'daily':10000,'is_admin':True}
         key=await run_in_threadpool(request.app.state.store.resolve,token) if token else None
         if not key:
-            if len(failures[address])>=30:
+            recent=[t for t in failures.get(address,[]) if t>now-60]
+            if len(recent)>=30:
                 raise APIError('Demasiados intentos de acceso. Esperá un minuto.',429,'rate_limit_exceeded')
-            failures[address].append(now)
+            if len(failures)>=4096 and address not in failures:
+                failures.pop(next(iter(failures)))
+            failures[address]=recent+[now]
             raise APIError('Clave inválida o revocada. Enviá Authorization: Bearer TU_CLAVE.',401,'invalid_api_key')
         return {**key,'is_admin':False}
     async def admin(key=Depends(auth)):
@@ -129,14 +138,66 @@ def create_app(settings=None,providers=None):
         return {'status':'ok','service':'omni-ai-hub'}
     @app.get('/api/session')
     async def session(key=Depends(auth)):
-        return {'name':key['name'],'is_admin':key['is_admin'],'rpm':key['rpm'],'daily':key['daily']}
+        return {'name':key['name'],'is_admin':key['is_admin'],'account_session':key.get('account_session',False),'rpm':key['rpm'],'daily':key['daily']}
+    def limit_accounts(request, kind, seconds, maximum):
+        now=time.monotonic()
+        attempts=app.state.account_attempts
+        if len(attempts)>=4096:
+            for entry, stamp in list(attempts.items()):
+                if not stamp or now-stamp[-1]>=3600:
+                    del attempts[entry]
+        address=request.client.host if request.client else 'unknown'
+        slot=(kind,address)
+        recent=[t for t in attempts.get(slot,[]) if now-t<seconds]
+        if len(recent)>=maximum or (slot not in attempts and len(attempts)>=4096):
+            raise APIError('Demasiados intentos. Volvé a probar más tarde.',429,'rate_limit_exceeded')
+        attempts[slot]=recent+[now]
+    @app.post('/api/accounts/register',status_code=201)
+    async def register(body:AccountCredentials,request:Request):
+        limit_accounts(request,'signup',3600,4)
+        try:
+            async with app.state.password_slots:
+                token=await run_in_threadpool(app.state.store.signup,body.username.lower(),body.password)
+        except ValueError:
+            raise APIError('Ese nombre de usuario no está disponible.',409,'username_unavailable') from None
+        return {'token':token}
+    @app.post('/api/accounts/login')
+    async def login(body:AccountCredentials,request:Request):
+        limit_accounts(request,'login',300,10)
+        async with app.state.password_slots:
+            token=await run_in_threadpool(app.state.store.login,body.username.lower(),body.password)
+        if token is None:
+            raise APIError('Usuario o contraseña incorrectos.',401,'invalid_credentials')
+        return {'token':token}
+    async def account_only(key=Depends(auth)):
+        if not key.get('account_session'):
+            raise APIError('Iniciá sesión con tu cuenta para gestionar sus claves.',403,'forbidden')
+        return key
+    @app.delete('/api/accounts/session')
+    async def logout(request:Request,key=Depends(account_only)):
+        await run_in_threadpool(app.state.store.end_session,request.headers['authorization'][7:])
+        return {'signed_out':True}
+    @app.get('/api/account/keys')
+    async def account_keys(key=Depends(account_only)):
+        return {'data':await run_in_threadpool(app.state.store.keys,key['owner'])}
+    @app.post('/api/account/keys',status_code=201)
+    async def make_account_key(body:NewKey,key=Depends(account_only)):
+        try:
+            return await run_in_threadpool(app.state.store.create_key,body.name.strip(),min(body.rpm,FREE_RPM),min(body.daily,FREE_DAILY),key['owner'])
+        except ValueError:
+            raise APIError(f'Ya tenés {FREE_KEYS} claves activas. Revocá una para crear otra.',409,'key_limit') from None
+    @app.delete('/api/account/keys/{key_id}')
+    async def revoke_account_key(key_id:str,key=Depends(account_only)):
+        if not await run_in_threadpool(app.state.store.revoke,key_id,key['owner']):
+            raise APIError('La clave no existe o ya está revocada.',404,'not_found')
+        return {'revoked':True}
     @app.get('/api/providers')
     async def provider_status(key=Depends(auth)):
         public=getattr(app.state,'public',None)
-        return {'data':app.state.providers.status()+(public.reports() if public else [])}
+        return {'data':([] if key.get('owner') else app.state.providers.status())+(public.reports() if public else [])}
     @app.get('/v1/models')
     async def models(key=Depends(auth)):
-        found,reports=await app.state.providers.discover()
+        found,reports=([],[]) if key.get('owner') else await app.state.providers.discover()
         public=getattr(app.state,'public',None)
         if public:
             found=public.catalog()+found
@@ -144,7 +205,7 @@ def create_app(settings=None,providers=None):
         return {'object':'list','data':found,'providers':reports}
     @app.get('/api/usage')
     async def usage(key=Depends(auth)):
-        return await run_in_threadpool(app.state.store.stats,None if key['is_admin'] else key['id'])
+        return await run_in_threadpool(app.state.store.stats,None if key['is_admin'] else key['id'],key['owner'] if key.get('account_session') else None)
     @app.get('/api/admin/keys')
     async def keys(key=Depends(admin)):
         return {'data':[k for k in await run_in_threadpool(app.state.store.keys) if k['id']!='_admin']}
@@ -171,15 +232,15 @@ def create_app(settings=None,providers=None):
 
     @app.post('/api/images',status_code=202)
     async def image_start(body:ImagePrompt,key=Depends(auth)):
-        return {'id':await app.state.horde.submit(key['id'],body.prompt)}
+        return {'id':await app.state.horde.submit(key.get('owner') or key['id'],body.prompt)}
 
     @app.get('/api/images/{job}')
     async def image_status(job:str,key=Depends(auth)):
-        return await app.state.horde.check(key['id'],job)
+        return await app.state.horde.check(key.get('owner') or key['id'],job)
 
     @app.get('/api/images/{job}/file')
     async def image_file(job:str,key=Depends(auth)):
-        image=app.state.horde.get(key['id'],job).image
+        image=app.state.horde.get(key.get('owner') or key['id'],job).image
         if not image:
             raise APIError('La imagen todavía no está disponible.',404,'not_found')
         return Response(content=image[0],media_type=image[1])
@@ -188,7 +249,7 @@ def create_app(settings=None,providers=None):
         pid,sep,_=body.model.partition('/')
         public=getattr(app.state,'public',None)
         is_public=public is not None and (body.model==AUTO or body.model in MODELS)
-        if not is_public and (not sep or pid not in ('gemini','qwen','deepseek')):
+        if not is_public and (key.get('owner') or not sep or pid not in ('gemini','qwen','deepseek')):
             raise APIError('Elegí un modelo de /v1/models: proveedor/modelo.',404,'model_not_found')
         if app.state.active>=settings.max_concurrent:
             raise APIError('El servidor está ocupado. Intentá en unos segundos.',429,'server_busy')

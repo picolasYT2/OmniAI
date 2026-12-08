@@ -17,13 +17,33 @@ class PublicModel:
 
 MODELS = {
     'gemini/guest': PublicModel('Gemini · Invitado', 'guest'),
-    'chatgpt/auto': PublicModel('ChatGPT · Auto', 'auto'),
+    'chatgpt/auto': PublicModel('ChatGPT · Auto', 'auto', 'https://chatgpt-proxy-chi-five.vercel.app/v1/chat/completions'),
     'deepseek/DeepSeek-V4.1-Flash-1017': PublicModel('DeepSeek V4.1 Flash', 'DeepSeek-V4.1-Flash-1017', 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', 'deepseek'),
     'nvidia/nemotron-3.5-lightning:free': PublicModel('NVIDIA Nemotron 3.5 Lightning', 'nvidia/nemotron-3.5-lightning:free', 'https://ai-gateway.kilo.ai/api/v1/chat/completions'),
     'claude/claude-haiku-4-5': PublicModel('Claude Haiku 4.5', 'claude-haiku-4-5', 'https://api.openapis.online/openai/v1/chat/completions', 'claude-haiku-4-5', 'admin'),
 }
 AUTO = 'auto'
 TEMPORARY = {408, 429, 500, 502, 503, 504}
+GEMINI_FAILURE = 'i encountered an error doing what you asked. could you try again?'
+
+async def checked_gemini(stream):
+    pending = ''
+    checking = True
+    async with aclosing(stream):
+        async for delta in stream:
+            if not checking:
+                yield delta
+                continue
+            pending += delta
+            if GEMINI_FAILURE.startswith(' '.join(pending.casefold().split())) and len(pending) < 512:
+                continue
+            checking = False
+            yield pending
+    if checking:
+        if ' '.join(pending.casefold().split()) == GEMINI_FAILURE:
+            raise ProviderError('Gemini invitado no pudo generar esta respuesta. Reintentá o usá Automático.',502)
+        if pending.strip():
+            yield pending
 
 def upstream_error(name, status, detail=''):
     note = str(detail).lower()
@@ -56,9 +76,7 @@ class PublicProviders:
         for key, spec in MODELS.items():
             provider = key.split('/')[0]
             state, detail, checked = self.health.get(key, ('unknown', 'Sin prueba reciente.', None))
-            if provider == 'chatgpt':
-                state, detail = 'unavailable', 'El repositorio publica documentación; no se verificó un servidor público de inferencia.'
-            out.append(dict(id=provider, name=spec.title, model_id=key, configured=provider!='chatgpt', state=state, detail=detail, checked_at=checked))
+            out.append(dict(id=provider, name=spec.title, model_id=key, configured=True, state=state, detail=detail, checked_at=checked))
         return out
 
     def catalog(self):
@@ -73,7 +91,7 @@ class PublicProviders:
             client = GeminiClient(None, None)
             try:
                 await client.init(timeout=15, auto_refresh=False, anonymous_only=True, impersonate=None)
-                prompt = '\n\n'.join(f"[{m['role']}]\n{m['content']}" for m in messages)
+                prompt = messages[0]['content'] if len(messages)==1 and messages[0]['role']=='user' else '\n\n'.join(f"[{m['role']}]\n{m['content']}" for m in messages)
                 async for part in client.generate_content_stream(prompt, temporary=True):
                     if part.text_delta:
                         yield part.text_delta
@@ -152,15 +170,13 @@ class PublicProviders:
 
     async def stream_one(self, key, body):
         spec = MODELS[key]
-        if key == 'chatgpt/auto':
-            raise ProviderError('ChatGPT: no hay un endpoint público de inferencia verificado.',404)
         seen = False
         try:
             if body.get('thinking') or body.get('search'):
                 raise ProviderError(f'{spec.title}: no admite thinking o search en esta integración.',400)
             if key == 'gemini/guest' and any(body.get(k) is not None for k in ('temperature','max_tokens')):
                 raise ProviderError('Gemini invitado no admite temperature ni max_tokens.',400)
-            upstream = self.gemini(body['messages']) if key == 'gemini/guest' else self.upstream(spec,body)
+            upstream = checked_gemini(self.gemini(body['messages'])) if key == 'gemini/guest' else self.upstream(spec,body)
             # Bound the whole attempt, including providers that keep a stream open.
             deadline = time.monotonic() + self.timeout
             async with aclosing(upstream):
@@ -197,7 +213,7 @@ class PublicProviders:
                 async for text in chunks:
                     yield text
             return
-        candidates = [key for key in MODELS if key != 'chatgpt/auto']
+        candidates = [key for key in MODELS if key != 'chatgpt/auto'] + ['chatgpt/auto']
         recent = time.time()-90
         candidates = [key for key in candidates if not (self.health.get(key) and self.health[key][0]=='error' and self.health[key][2]>recent)]
         if not candidates:

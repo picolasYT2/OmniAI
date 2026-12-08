@@ -6,6 +6,8 @@ Web adaptable al celular, playground con streaming, catálogo de modelos, claves
 
 El playground incluye el modo **Automático**, proveedores de acceso público y una cola de imágenes con AI Horde. Consultá la [guía de proveedores públicos](PUBLIC-PROVIDERS.md) para ver el estado, los modelos y cómo repetir las pruebas.
 
+Desde **Crear cuenta gratis** se puede usar el Playground y emitir hasta cinco claves `omni_live_` para proyectos. Cada cuenta comparte 5 solicitudes de chat por minuto y 50 por día UTC entre el Playground y sus claves. Las cuentas gratuitas solo usan los proveedores públicos; no acceden a las conexiones privadas de la instancia. La contraseña se guarda con scrypt y sal aleatoria; la clave completa se muestra una sola vez. Conservá tu contraseña: esta versión no recupera cuentas por correo. El acceso anterior por clave y el panel del administrador siguen disponibles desde **Ingresar → Usar una clave**.
+
 ## Desplegar en Render
 
 El proyecto incluye `Dockerfile` y `render.yaml`. Es un único Web Service: Python sirve la web/API y arranca qwen2API en un puerto interno cuando existe `QWEN_ACCOUNT_1`.
