@@ -202,7 +202,7 @@ class Gateway:
         if not verified:
             detail = "El proxy respondió y reportó este ID. El modelo ejecutado no se pudo confirmar."
         self.record(provider, "available" if verified else "reported_model", detail,
-                    actual_model=model, model_label=label, provider=provider.owner)
+                    actual_model=model, model_label=label)
         if provider.id == "chatgpt" or provider.id == "claude-haiku":
             result["served_model"] = model
         result["x_omniai"] = {"provider": provider.owner, "reported_model": model, "model_verified": verified}
