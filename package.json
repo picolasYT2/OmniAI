@@ -1,0 +1,9 @@
+{
+  "name": "omni-ai-hub",
+  "version": "1.0.0",
+  "private": true,
+  "author": "Picolas",
+  "scripts": {
+    "dev": "PORT=4173 python3 run.py"
+  }
+}

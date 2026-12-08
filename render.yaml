@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: omni-ai-hub
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    envVars:
+      - key: OMNI_ADMIN_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: MAX_CONCURRENT
+        value: "2"
+      - key: REQUEST_TIMEOUT
+        value: "180"
