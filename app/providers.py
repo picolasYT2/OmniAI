@@ -40,7 +40,10 @@ class Providers:
             env = {k:v for k,v in os.environ.items() if k in ('PATH','HOME','LANG','SSL_CERT_FILE','HTTP_PROXY','HTTPS_PROXY','NO_PROXY') or k.startswith('QWEN_ACCOUNT_')}
             env.update(PORT='7861', ADMIN_KEY=secrets.token_urlsafe(32), QWEN_API_KEY=self.qwen_key,
                        DATA_DIR=str(Path(self.settings.data_dir)/'qwen'), LOGS_DIR=str(Path(self.settings.data_dir)/'qwen-logs'))
-            self.process = subprocess.Popen([binary],env=env,cwd=str(ROOT),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            try:
+                self.process = subprocess.Popen([binary],env=env,cwd=str(ROOT),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            except OSError:
+                return
             self.qwen_url = 'http://127.0.0.1:7861/v1'
             for _ in range(40):
                 if self.process.poll() is not None:

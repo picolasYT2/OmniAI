@@ -1,8 +1,12 @@
 # OmniAI Hub
 
-**Una API para Gemini, Qwen y DeepSeek. Creado por Picolas.**
+**Una API para modelos de chat e imágenes. Creado por Picolas.**
 
 Web adaptable al celular, playground con streaming, catálogo de modelos, claves por proyecto, límites por minuto/día y métricas reales. API REST con el formato de OpenAI Chat Completions para conectar bots, apps y herramientas.
+
+El playground incluye el modo **Automático**, proveedores de acceso público y una cola de imágenes con AI Horde. Consultá la [guía de proveedores públicos](PUBLIC-PROVIDERS.md) para ver el estado, los modelos y cómo repetir las pruebas.
+
+Desde **Crear cuenta gratis** se puede usar el Playground y emitir hasta cinco claves `omni_live_` para proyectos. Cada cuenta comparte 5 solicitudes de chat por minuto y 50 por día UTC entre el Playground y sus claves. Las cuentas gratuitas solo usan los proveedores públicos; no acceden a las conexiones privadas de la instancia. La contraseña se guarda con scrypt y sal aleatoria; la clave completa se muestra una sola vez. Conservá tu contraseña: esta versión no recupera cuentas por correo. El acceso anterior por clave y el panel del administrador siguen disponibles desde **Ingresar → Usar una clave**.
 
 ## Desplegar en Render
 
@@ -11,7 +15,7 @@ El proyecto incluye `Dockerfile` y `render.yaml`. Es un único Web Service: Pyth
 1. Descomprimí el ZIP. Subí **el contenido** a un repositorio tuyo de GitHub/GitLab/Bitbucket. La carpeta que contiene `Dockerfile` y `render.yaml` debe ser la raíz elegida en Render. Render no recibe este ZIP directamente como código fuente.
 2. Creá una base PostgreSQL (por ejemplo Neon) y copiá su URL de conexión con SSL. En Render, seleccioná **New → Blueprint**, conectá el repositorio y usá `render.yaml`.
 3. Completá `DATABASE_URL` con la URL de PostgreSQL. El Blueprint genera `OMNI_ADMIN_KEY`: copiá su valor desde Environment después de crear el servicio. Nunca lo publiques.
-4. Agregá las credenciales de por lo menos un proveedor siguiendo la guía de abajo, y guardá/desplegá.
+4. Guardá y desplegá. Los proveedores públicos no requieren variables de entorno propias.
 5. Abrí tu URL de Render. Pulsá **Conectar consola** e ingresá `OMNI_ADMIN_KEY`.
 6. Entrá a **Claves API**, creá una clave para tu proyecto y copiala. En **Playground**, actualizá los modelos y enviá tu primera consulta.
 
@@ -19,7 +23,7 @@ También se puede crear un **Web Service → Docker** manualmente. Usá `/health
 
 El Blueprint declara plan Free. Sus límites de suspensión y memoria siguen aplicándose. No se promete disponibilidad continua; para tráfico sostenido evaluá el plan adecuado en Render. El primer build compila qwen2API y puede tardar. No incluye Chromium: se utilizan sesiones que ya hayas iniciado, sin ventanas de login en Render.
 
-## Conectar los proveedores
+## Conectar proveedores con sesión (opcional)
 
 Estos proyectos son adaptadores **no oficiales de las webs**, no las APIs comerciales. No vienen con cuentas ni acceso preconfigurado. Necesitan tus propias sesiones y están sujetos a sus límites, expiraciones y cambios de protocolo. Conectar una cuenta no garantiza que una inferencia sea aceptada. No hay respuesta ficticia de respaldo.
 

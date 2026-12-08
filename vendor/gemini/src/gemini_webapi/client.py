@@ -140,6 +140,7 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
         "close_delay",
         "close_task",
         "impersonate",
+        "anonymous_only",
         "kwargs",
         "language",
         "last_activity_time",
@@ -178,6 +179,7 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
         self.refresh_task: Task | None = None
         self.watchdog_timeout: float = 120  # seconds before declaring a zombie stream
         self.impersonate: BrowserTypeLiteral = BROWSER_TYPE
+        self.anonymous_only: bool = False
         self.verbose: bool = False
         self._abuse_status: dict | None = None
         self.last_activity_time: float = 0
@@ -265,6 +267,7 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
         watchdog_timeout: float = 120,
         impersonate: BrowserTypeLiteral = BROWSER_TYPE,
         verbose: bool = False,
+        anonymous_only: bool = False,
     ) -> None:
         """Get SNlM0e value as access token. Without this token posting will fail with 400 bad request.
 
@@ -297,6 +300,10 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
                 return
 
             try:
+                self.anonymous_only = anonymous_only
+                if anonymous_only:
+                    auto_refresh = False
+                    impersonate = None
                 self.verbose = verbose
                 self.watchdog_timeout = watchdog_timeout
                 self.impersonate = impersonate
@@ -305,6 +312,7 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
                     proxy=self.proxy,
                     verbose=self.verbose,
                     impersonate=impersonate,
+                    anonymous_only=anonymous_only,
                     verify=self.kwargs.get("verify", True),
                 )
 

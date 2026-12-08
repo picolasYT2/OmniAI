@@ -250,6 +250,7 @@ async def get_access_token(
     verbose: bool = False,
     impersonate: BrowserTypeLiteral = BROWSER_TYPE,
     verify: bool = True,
+    anonymous_only: bool = False,
 ) -> InitSession:
     """Send a get request to gemini.google.com for each group of available cookies and return
     the value of "SNlM0e" as access token on the first successful request.
@@ -319,99 +320,100 @@ async def get_access_token(
                 psidts = extract_cookie_value(jar, COOKIE_1PSIDTS) or ""
                 tried_sessions.setdefault(psid, set()).add(psidts)
 
-        # Cached cookies come first: they hold the most recently rotated __Secure-1PSIDTS
-        if base_psid:
-            probe = Cookies()
-            probe.set(COOKIE_1PSID, base_psid, domain=_COOKIE_DOMAIN, secure=True)
-            cache_file = get_cookies_cache_path(probe, base_psid=base_psid, verbose=verbose)
+        if not anonymous_only:
+            # Cached cookies come first: they hold the most recently rotated __Secure-1PSIDTS
+            if base_psid:
+                probe = Cookies()
+                probe.set(COOKIE_1PSID, base_psid, domain=_COOKIE_DOMAIN, secure=True)
+                cache_file = get_cookies_cache_path(probe, base_psid=base_psid, verbose=verbose)
 
-            if cache_file and cache_file.is_file():
-                if (
-                    jar := _load_cached_jar(cache_file, jar=base_jar, verbose=verbose)
-                ) is not None:
-                    register(jar, "Cache", base_psid)
-            elif verbose:
-                logger.debug("Skipping loading cached cookies. Cache file not found.")
-        elif cache_files := list(
-            get_cookie_cache_dir().glob(f"{COOKIE_CACHE_PREFIX}*{COOKIE_CACHE_EXTENSION}")
-        ):
-            cache_file = max(cache_files, key=lambda p: p.stat().st_mtime)
-            if (jar := _load_cached_jar(cache_file, verbose=verbose)) is not None:
-                psid = extract_cookie_value(jar, COOKIE_1PSID)
-                if (
-                    psid
-                    and cache_file.name == f"{COOKIE_CACHE_PREFIX}{psid}{COOKIE_CACHE_EXTENSION}"
-                ):
-                    cache_file = (
-                        migrate_legacy_cache(cache_file, psid, verbose=verbose) or cache_file
+                if cache_file and cache_file.is_file():
+                    if (
+                        jar := _load_cached_jar(cache_file, jar=base_jar, verbose=verbose)
+                    ) is not None:
+                        register(jar, "Cache", base_psid)
+                elif verbose:
+                    logger.debug("Skipping loading cached cookies. Cache file not found.")
+            elif cache_files := list(
+                get_cookie_cache_dir().glob(f"{COOKIE_CACHE_PREFIX}*{COOKIE_CACHE_EXTENSION}")
+            ):
+                cache_file = max(cache_files, key=lambda p: p.stat().st_mtime)
+                if (jar := _load_cached_jar(cache_file, verbose=verbose)) is not None:
+                    psid = extract_cookie_value(jar, COOKIE_1PSID)
+                    if (
+                        psid
+                        and cache_file.name == f"{COOKIE_CACHE_PREFIX}{psid}{COOKIE_CACHE_EXTENSION}"
+                    ):
+                        cache_file = (
+                            migrate_legacy_cache(cache_file, psid, verbose=verbose) or cache_file
+                        )
+                    alias = cache_file.name.removeprefix(COOKIE_CACHE_PREFIX).removesuffix(
+                        COOKIE_CACHE_EXTENSION
                     )
-                alias = cache_file.name.removeprefix(COOKIE_CACHE_PREFIX).removesuffix(
-                    COOKIE_CACHE_EXTENSION
-                )
-                register(jar, "Cache (Latest)", alias)
+                    register(jar, "Cache (Latest)", alias)
 
-        # User provided cookies, registered as candidate group to try or fall back on if Cache fails
-        if base_psid:
-            register(Cookies(base_jar), "Base Cookies", base_psid)
-        elif verbose and not cookie_jars_to_test:
-            logger.debug("Skipping loading base cookies. __Secure-1PSID is not provided.")
+            # User provided cookies, registered as candidate group to try or fall back on if Cache fails
+            if base_psid:
+                register(Cookies(base_jar), "Base Cookies", base_psid)
+            elif verbose and not cookie_jars_to_test:
+                logger.debug("Skipping loading base cookies. __Secure-1PSID is not provided.")
 
-        # Local browser cookies as the last authenticated source
-        try:
-            if browser_cookies := load_browser_cookies(domain_name=_DOMAIN_NAME, verbose=verbose):
-                for browser, cookie_list in browser_cookies.items():
-                    temp_cookies = {c["name"]: c["value"] for c in cookie_list}
-                    secure_1psid = temp_cookies.get(COOKIE_1PSID)
-                    secure_1psidts = temp_cookies.get(COOKIE_1PSIDTS, "")
+            # Local browser cookies as the last authenticated source
+            try:
+                if browser_cookies := load_browser_cookies(domain_name=_DOMAIN_NAME, verbose=verbose):
+                    for browser, cookie_list in browser_cookies.items():
+                        temp_cookies = {c["name"]: c["value"] for c in cookie_list}
+                        secure_1psid = temp_cookies.get(COOKIE_1PSID)
+                        secure_1psidts = temp_cookies.get(COOKIE_1PSIDTS, "")
 
-                    if not secure_1psid:
-                        continue
-
-                    if base_psid and base_psid != secure_1psid:
-                        if verbose:
-                            logger.debug(
-                                f"Skipping loading local browser cookies from {browser}. "
-                                "__Secure-1PSID does not match the one provided."
-                            )
-                        continue
-
-                    if secure_1psidts in tried_sessions.get(secure_1psid, set()):
-                        continue
-
-                    jar = Cookies()
-                    for cookie in cookie_list:
-                        # Load only __Secure-1PSID and __Secure-1PSIDTS to prevent HTTP 401 errors when rotating cookies.
-                        if cookie["name"] not in [
-                            COOKIE_1PSID,
-                            COOKIE_1PSIDTS,
-                        ]:
+                        if not secure_1psid:
                             continue
 
-                        jar.set(
-                            cookie["name"],
-                            cookie["value"],
-                            domain=cookie["domain"],
-                            path=cookie["path"],
-                            secure=True,
-                        )
+                        if base_psid and base_psid != secure_1psid:
+                            if verbose:
+                                logger.debug(
+                                    f"Skipping loading local browser cookies from {browser}. "
+                                    "__Secure-1PSID does not match the one provided."
+                                )
+                            continue
 
-                    register(jar, f"Browser ({browser})", secure_1psid)
-                    if verbose:
-                        logger.debug(f"Prepared essential browser cookies from {browser}.")
+                        if secure_1psidts in tried_sessions.get(secure_1psid, set()):
+                            continue
 
-            if (
-                HAS_BC3
-                and not any(group.startswith("Browser") for _, group in cookie_jars_to_test)
-                and verbose
-            ):
-                logger.debug(
-                    "Skipping loading local browser cookies. Login to gemini.google.com in your browser first."
-                )
-        except Exception:
-            if verbose:
-                logger.debug(
-                    "Skipping loading local browser cookies (Not available or no permission)."
-                )
+                        jar = Cookies()
+                        for cookie in cookie_list:
+                            # Load only __Secure-1PSID and __Secure-1PSIDTS to prevent HTTP 401 errors when rotating cookies.
+                            if cookie["name"] not in [
+                                COOKIE_1PSID,
+                                COOKIE_1PSIDTS,
+                            ]:
+                                continue
+
+                            jar.set(
+                                cookie["name"],
+                                cookie["value"],
+                                domain=cookie["domain"],
+                                path=cookie["path"],
+                                secure=True,
+                            )
+
+                        register(jar, f"Browser ({browser})", secure_1psid)
+                        if verbose:
+                            logger.debug(f"Prepared essential browser cookies from {browser}.")
+
+                if (
+                    HAS_BC3
+                    and not any(group.startswith("Browser") for _, group in cookie_jars_to_test)
+                    and verbose
+                ):
+                    logger.debug(
+                        "Skipping loading local browser cookies. Login to gemini.google.com in your browser first."
+                    )
+            except Exception:
+                if verbose:
+                    logger.debug(
+                        "Skipping loading local browser cookies (Not available or no permission)."
+                    )
 
         # Phase 2: Try every candidate group as-is, without contacting google.com first
         attempts = 0
