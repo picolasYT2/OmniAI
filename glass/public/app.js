@@ -45,6 +45,7 @@ function stateLabel(state) {
     model_mismatch: "Modelo distinto",
     model_unverified: "Sin confirmar",
     provider_timeout: "Tiempo agotado",
+    duck_connection_failed: "Duck.ai sin conexión",
     duck_subscription_required: "Requiere suscripción",
     provider_access_denied: "Acceso rechazado",
   };

@@ -163,9 +163,9 @@ async def issue_key(request: Request):
 async def list_models(request: Request):
     await require_key(request)
     gateway = request.app.state.gateway
-    entries, error = await gateway.duck_catalog(catalog["claude"])
+    entries, _ = await gateway.duck_catalog(catalog["claude"])
     available = list(catalog.values())
-    if error is None:
+    if catalog["claude"].base:
         available.extend(gateway.duck_provider(catalog["claude"], entry)
                          for entry in entries if entry["access"] == "free")
     return {"object": "list", "data": [
@@ -190,9 +190,7 @@ async def read_chat(request):
     provider = catalog.get(model_aliases.get(model, model))
     if provider is None and model.startswith("duck/"):
         gateway = request.app.state.gateway
-        entries, error = await gateway.duck_catalog(catalog["claude"])
-        if error:
-            raise error
+        entries, _ = await gateway.duck_catalog(catalog["claude"])
         entry = next((entry for entry in entries if entry["id"] == model[5:]), None)
         if entry and entry["access"] != "free":
             raise APIError(403, "duck_subscription_required", "Este modelo requiere una suscripción de Duck.ai.")

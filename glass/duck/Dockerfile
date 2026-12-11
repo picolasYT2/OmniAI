@@ -14,6 +14,6 @@ RUN git init . \
     && rm -rf .git \
     && pip install --no-cache-dir -r requirements.txt \
     && useradd -m -u 10001 duckapi
-COPY glass/duck/public_api.py /app/public_api.py
+COPY glass/duck/public_api.py glass/duck-models.json /app/
 USER duckapi
 CMD ["sh", "-c", "exec python -m uvicorn public_api:app --host 0.0.0.0 --port ${PORT:-8080}"]

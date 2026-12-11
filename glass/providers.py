@@ -131,6 +131,19 @@ class Gateway:
                         if data is None:
                             raise ProviderError("DuckAPI no pudo leer el catálogo gratuito de Duck.ai.",
                                                 "provider_unavailable", 503)
+                        try:
+                            error = json.loads(await response.aread()).get("error", {}).get("code")
+                        except (AttributeError, ValueError):
+                            error = None
+                        if error == "duck_connection_failed":
+                            raise ProviderError("DuckAPI no pudo conectarse a Duck.ai desde Render.",
+                                                "duck_connection_failed", 503)
+                        if error == "duck_generation_timeout":
+                            raise ProviderError("Duck.ai aceptó la consulta, pero agotó el tiempo de respuesta.",
+                                                "provider_timeout", 504)
+                        if error == "duck_access_restricted":
+                            raise ProviderError("Duck.ai requiere acceso adicional para esta consulta.",
+                                                "provider_access_denied", 503)
                         raise ProviderError("DuckAPI no recibió una respuesta del modelo.",
                                             "provider_unavailable", 502)
                     if status != 200:
@@ -169,9 +182,12 @@ class Gateway:
                 if not models:
                     raise ProviderError("DuckAPI devolvió un catálogo inválido.")
             except ProviderError as error:
-                self.duck_cache = (time.monotonic() + 20, DUCK_SNAPSHOT, error)
+                last_models = self.duck_cache[1] if self.duck_cache else DUCK_SNAPSHOT
+                self.duck_cache = (time.monotonic() + 30, last_models, error)
             else:
-                self.duck_cache = (time.monotonic() + 120, models, None)
+                error = None if result.get("live", True) else ProviderError(
+                    "Duck.ai todavía no respondió a la actualización.", "duck_catalog_cached", 503)
+                self.duck_cache = (time.monotonic() + (90 if error else 120), models, error)
             return self.duck_cache[1:]
 
     def duck_provider(self, template, entry):
@@ -180,9 +196,7 @@ class Gateway:
 
     async def model_candidates(self, provider):
         if provider.uses_duck:
-            entries, error = await self.duck_catalog(provider)
-            if error:
-                raise error
+            entries, _ = await self.duck_catalog(provider)
             if provider.id != "claude":
                 entry = next((entry for entry in entries if entry["id"] == provider.model), None)
                 if not entry:
