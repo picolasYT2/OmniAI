@@ -7,6 +7,7 @@ Chat y API compatibles con OpenAI, creados por Picolas. Los modelos se consultan
 | Gemini | Avasz / HanaokaYuzu, proxy local en modo invitado forzado |
 | ChatGPT | ChatGPT Proxy de lordmacu, catálogo público de invitados. Se prefiere GPT-6 cuando figura en el catálogo. La web distingue un ID declarado por el proxy de un modelo confirmado |
 | Claude | `claude` prueba los modelos Claude gratuitos del catálogo en vivo de Duck.ai y devuelve el ID reportado. Los IDs anteriores `claude-haiku` y `claude-haiku-5.5` siguen funcionando como alias. |
+| Duck.ai | El catálogo muestra los modelos anunciados por Duck.ai y su plan. Los modelos gratuitos tienen ID `duck/<id-del-modelo>`; para consultarlos, OmniAI exige que sigan figurando como gratuitos en el catálogo en vivo. |
 | DeepSeek | DeepSeek V4.1 Flash por OVHcloud AI Endpoints, sin credenciales. Si el servicio limita el acceso anónimo, aparece el error en la web |
 | Nemotron | Nemotron 3.5 Lightning por Kilo Gateway, variante pública gratuita |
 

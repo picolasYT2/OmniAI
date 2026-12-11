@@ -3,7 +3,8 @@ import json
 import os
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from pathlib import Path
 
 import httpx
 
@@ -12,10 +13,11 @@ GPT_MODELS = (
     "gpt-6", "gpt-6-mini", "gpt-5.4", "gpt-5-4", "gpt-5-6-mini", "gpt-5-6",
     "gpt-5-5-mini", "gpt-5-5", "gpt-5-3-mini",
 )
-CLAUDE_CATALOG_TIMEOUT = 60
-CLAUDE_REPLY_TIMEOUT = 170
+DUCK_CATALOG_TIMEOUT = 60
+DUCK_REPLY_TIMEOUT = 170
 CLAUDE_TOTAL_TIMEOUT = 270
 CLAUDE_FAMILIES = ("haiku", "sonnet", "opus")
+DUCK_SNAPSHOT = json.loads(Path(__file__).with_name("duck-models.json").read_text())
 CLAUDE_RETRY_CODES = {
     "model_unavailable", "model_mismatch", "provider_timeout",
     "provider_unavailable", "provider_rate_limit",
@@ -41,6 +43,10 @@ class Provider:
     model_preferences: tuple = ()
     supports_token_cap: bool = True
     reports_requested_model: bool = False
+
+    @property
+    def uses_duck(self):
+        return self.id == "claude" or self.id.startswith("duck/")
 
 
 def providers():
@@ -86,8 +92,10 @@ class Gateway:
         self.client = client
         self.catalogs = {}
         self.states = {}
+        self.duck_lock = asyncio.Lock()
+        self.duck_cache = None
         self.slots = {
-            key: asyncio.Semaphore(1 if key in ("chatgpt", "deepseek-v4.1-flash") else 2)
+            key: asyncio.Semaphore(1 if key in ("chatgpt", "claude", "deepseek-v4.1-flash") else 2)
             for key in providers()
         }
 
@@ -95,8 +103,8 @@ class Gateway:
         headers = {"Accept": "application/json"}
         if provider.key:
             headers["Authorization"] = f"Bearer {provider.key}"
-        if provider.id == "claude":
-            timeout = CLAUDE_CATALOG_TIMEOUT if data is None else CLAUDE_REPLY_TIMEOUT
+        if provider.uses_duck:
+            timeout = DUCK_CATALOG_TIMEOUT if data is None else DUCK_REPLY_TIMEOUT
         else:
             timeout = 25 if data is None else 80
         try:
@@ -119,11 +127,11 @@ class Gateway:
                     if status in (401, 403):
                         raise ProviderError(f"El proveedor rechazó el acceso (HTTP {status}).",
                                             "provider_access_denied", 503)
-                    if provider.id == "claude" and status in (502, 503):
+                    if provider.uses_duck and status in (502, 503):
                         if data is None:
                             raise ProviderError("DuckAPI no pudo leer el catálogo gratuito de Duck.ai.",
                                                 "provider_unavailable", 503)
-                        raise ProviderError("DuckAPI no recibió una respuesta de Claude.",
+                        raise ProviderError("DuckAPI no recibió una respuesta del modelo.",
                                             "provider_unavailable", 502)
                     if status != 200:
                         raise ProviderError(f"El proveedor devolvió HTTP {status}.")
@@ -142,7 +150,55 @@ class Gateway:
         except (httpx.HTTPError, ValueError) as exc:
             raise ProviderError("El proveedor no respondió con datos válidos.") from exc
 
+    async def duck_catalog(self, provider):
+        async with self.duck_lock:
+            if self.duck_cache and self.duck_cache[0] > time.monotonic():
+                return self.duck_cache[1:]
+            try:
+                if not provider.base:
+                    raise ProviderError("Falta conectar DuckAPI.", "provider_unconfigured", 503)
+                result, _ = await self.request(provider, "/models")
+                entries = result.get("data")
+                if not isinstance(entries, list) or not entries:
+                    raise ProviderError("DuckAPI devolvió un catálogo vacío.")
+                models = [
+                    {"id": entry["id"], "name": entry.get("display_name") or entry["id"], "access": entry["access"]}
+                    for entry in entries if isinstance(entry, dict) and isinstance(entry.get("id"), str)
+                    and entry.get("access") in ("free", "plus", "pro", "restricted", "paid")
+                ]
+                if not models:
+                    raise ProviderError("DuckAPI devolvió un catálogo inválido.")
+            except ProviderError as error:
+                self.duck_cache = (time.monotonic() + 20, DUCK_SNAPSHOT, error)
+            else:
+                self.duck_cache = (time.monotonic() + 120, models, None)
+            return self.duck_cache[1:]
+
+    def duck_provider(self, template, entry):
+        return replace(template, id="duck/" + entry["id"], name=entry["name"],
+                       owner="Duck.ai", model=entry["id"])
+
     async def model_candidates(self, provider):
+        if provider.uses_duck:
+            entries, error = await self.duck_catalog(provider)
+            if error:
+                raise error
+            if provider.id != "claude":
+                entry = next((entry for entry in entries if entry["id"] == provider.model), None)
+                if not entry:
+                    raise ProviderError("El modelo ya no figura en el catálogo de Duck.ai.",
+                                        "model_unavailable", 503)
+                if entry["access"] != "free":
+                    raise ProviderError("Este modelo requiere una suscripción de Duck.ai.",
+                                        "duck_subscription_required", 403)
+                return (provider.model,)
+            models = [entry["id"] for entry in entries if entry["access"] == "free"
+                      and claude_id(entry["id"]).startswith("claude-")]
+            if not models:
+                raise ProviderError("Duck.ai no ofrece un Claude gratuito en este momento.",
+                                    "model_unavailable", 503)
+            return sorted(set(models), key=claude_priority)
+
         cached = self.catalogs.get(provider.id)
         if cached and cached[0] > time.monotonic():
             return cached[1]
@@ -150,23 +206,12 @@ class Gateway:
         entries = payload.get("data")
         if not isinstance(entries, list):
             raise ProviderError("El catálogo del proveedor no es válido.")
-        entries = [entry for entry in entries if isinstance(entry, dict) and isinstance(entry.get("id"), str)]
-        if provider.id == "claude":
-            models = [
-                entry["id"] for entry in entries if entry.get("access") == "free"
-                and claude_id(entry["id"]).startswith("claude-")
-            ]
-            models.sort(key=claude_priority)
-            candidates = tuple(dict.fromkeys(models))
-            if not candidates:
-                raise ProviderError("Duck.ai no ofrece un Claude gratuito en este momento.",
-                                    "model_unavailable", 503)
-        else:
-            eligible = {entry["id"].casefold(): entry["id"] for entry in entries}
-            candidates = tuple(eligible[model] for model in provider.model_preferences if model in eligible)[:1]
-            if not candidates:
-                raise ProviderError(f"{provider.name} no figura en el catálogo del proveedor.",
-                                    "model_unavailable", 503)
+        eligible = {entry["id"].casefold(): entry["id"] for entry in entries
+                    if isinstance(entry, dict) and isinstance(entry.get("id"), str)}
+        candidates = tuple(eligible[model] for model in provider.model_preferences if model in eligible)[:1]
+        if not candidates:
+            raise ProviderError(f"{provider.name} no figura en el catálogo del proveedor.",
+                                "model_unavailable", 503)
         self.catalogs[provider.id] = (time.monotonic() + 60, candidates)
         return candidates
 
@@ -196,7 +241,7 @@ class Gateway:
         if actual and provider.id == "chatgpt":
             accepted.update(provider.model_preferences)
         matches = isinstance(reported, str) and reported.casefold() in accepted
-        if provider.id == "claude" and isinstance(reported, str):
+        if provider.uses_duck and claude_id(model).startswith("claude-") and isinstance(reported, str):
             matches = claude_id(reported) == claude_id(model)
         if not matches:
             raise ProviderError("El proveedor no confirmó el modelo solicitado.", "model_mismatch", 502)
@@ -211,7 +256,8 @@ class Gateway:
 
     async def infer(self, provider, payload):
         if provider.id != "claude":
-            candidates = await self.model_candidates(provider) if provider.model_preferences else (provider.model,)
+            candidates = (await self.model_candidates(provider)
+                          if provider.model_preferences or provider.uses_duck else (provider.model,))
             return await self.infer_model(provider, payload, candidates[0])
 
         try:
@@ -233,7 +279,7 @@ class Gateway:
     async def complete(self, provider, payload):
         if not provider.base:
             raise ProviderError("Falta conectar el servicio backend.", "provider_unconfigured", 503)
-        slot = self.slots[provider.id]
+        slot = self.slots["claude" if provider.uses_duck else provider.id]
         if slot.locked():
             raise ProviderError("El proveedor ya tiene consultas en curso. Probá de nuevo.",
                                 "provider_busy", 503)
@@ -254,7 +300,7 @@ class Gateway:
             detail = "El proxy respondió y reportó este ID. El modelo ejecutado no se pudo confirmar."
         self.record(provider, "available" if verified else "reported_model", detail,
                     actual_model=model, model_label=label)
-        if provider.id in ("chatgpt", "claude"):
+        if provider.id == "chatgpt" or provider.uses_duck:
             result["served_model"] = model
         result["x_omniai"] = {"provider": provider.owner, "reported_model": model, "model_verified": verified}
         return result, content

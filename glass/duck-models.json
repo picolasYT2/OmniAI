@@ -1,0 +1,52 @@
+[
+  {
+    "id": "gpt-6.1-terra",
+    "name": "GPT-6.1 Terra",
+    "access": "plus"
+  },
+  {
+    "id": "gpt-6-luna",
+    "name": "GPT-6 Luna",
+    "access": "free"
+  },
+  {
+    "id": "gpt-5.4-mini",
+    "name": "GPT-5.4 mini",
+    "access": "free"
+  },
+  {
+    "id": "gpt-6.2-sol",
+    "name": "GPT-6.2 Sol",
+    "access": "pro"
+  },
+  {
+    "id": "claude-sonnet-5-5",
+    "name": "Claude Sonnet 5.5",
+    "access": "plus"
+  },
+  {
+    "id": "claude-haiku-5-5",
+    "name": "Claude Haiku 5.5",
+    "access": "free"
+  },
+  {
+    "id": "claude-opus-5-5",
+    "name": "Claude Opus 5.5",
+    "access": "pro"
+  },
+  {
+    "id": "mistral-small-2603",
+    "name": "Mistral Small 4",
+    "access": "free"
+  },
+  {
+    "id": "tinfoil/gpt-oss-120b",
+    "name": "gpt-oss 120B",
+    "access": "free"
+  },
+  {
+    "id": "tinfoil/gemma4-31b",
+    "name": "Gemma 4 31B",
+    "access": "free"
+  }
+]

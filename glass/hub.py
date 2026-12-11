@@ -50,7 +50,7 @@ store = Store()
 catalog = providers()
 model_aliases = {"claude-haiku": "claude", "claude-haiku-5.5": "claude"}
 http_routes = {
-    "/v1/models", "/v1/chat/completions", "/api/chat", "/api/keys", "/api/status"
+    "/v1/models", "/v1/chat/completions", "/api/chat", "/api/keys", "/api/status", "/api/duck/models"
 }
 
 
@@ -114,6 +114,20 @@ async def status(request: Request):
             "limits": {"ip": IP_DAILY, "key": KEY_DAILY, "chat": CHAT_DAILY, "issuance": ISSUE_DAILY}}
 
 
+@app.get("/api/duck/models")
+async def duck_models(request: Request):
+    gateway = request.app.state.gateway
+    entries, error = await gateway.duck_catalog(catalog["claude"])
+    models = []
+    for entry in entries:
+        provider = gateway.duck_provider(catalog["claude"], entry)
+        state = gateway.describe(provider)
+        if entry["access"] != "free":
+            state.update(status="duck_subscription_required", detail="Requiere un plan de Duck.ai.")
+        models.append({**state, "access": entry["access"]})
+    return {"models": models, "live": error is None, "error": str(error) if error else None}
+
+
 def bearer(request):
     scheme, _, token = request.headers.get("authorization", "").partition(" ")
     if scheme.lower() != "bearer":
@@ -148,9 +162,15 @@ async def issue_key(request: Request):
 @app.get("/v1/models")
 async def list_models(request: Request):
     await require_key(request)
+    gateway = request.app.state.gateway
+    entries, error = await gateway.duck_catalog(catalog["claude"])
+    available = list(catalog.values())
+    if error is None:
+        available.extend(gateway.duck_provider(catalog["claude"], entry)
+                         for entry in entries if entry["access"] == "free")
     return {"object": "list", "data": [
         {"id": provider.id, "object": "model", "created": 0, "owned_by": provider.owner}
-        for provider in catalog.values()
+        for provider in available
     ]}
 
 
@@ -168,7 +188,17 @@ async def read_chat(request):
         raise APIError(400, "invalid_request", "Indicá el identificador de un modelo.")
     model = body["model"]
     provider = catalog.get(model_aliases.get(model, model))
-    if not provider:
+    if provider is None and model.startswith("duck/"):
+        gateway = request.app.state.gateway
+        entries, error = await gateway.duck_catalog(catalog["claude"])
+        if error:
+            raise error
+        entry = next((entry for entry in entries if entry["id"] == model[5:]), None)
+        if entry and entry["access"] != "free":
+            raise APIError(403, "duck_subscription_required", "Este modelo requiere una suscripción de Duck.ai.")
+        if entry:
+            provider = gateway.duck_provider(catalog["claude"], entry)
+    if provider is None:
         raise APIError(404, "model_not_found", "Ese modelo no está en el catálogo de OmniAI.")
     messages = body.get("messages")
     if not isinstance(messages, list) or not 1 <= len(messages) <= 40:

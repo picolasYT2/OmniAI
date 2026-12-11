@@ -45,6 +45,7 @@ function stateLabel(state) {
     model_mismatch: "Modelo distinto",
     model_unverified: "Sin confirmar",
     provider_timeout: "Tiempo agotado",
+    duck_subscription_required: "Requiere suscripción",
     provider_access_denied: "Acceso rechazado",
   };
   return labels[state] ?? (state ? "Con error" : "Sin datos");
@@ -77,11 +78,14 @@ function modelButton(model, compact) {
   row.dataset.model = model.id;
   row.setAttribute("aria-pressed", String(model.id === modelSelect.value));
   row.title = model.detail ?? "";
+  row.disabled = Boolean(model.access && model.access !== "free");
   const mark = element("span", "model-icon", model.icon);
   mark.setAttribute("aria-hidden", "true");
   const title = element("span", "model-title", "");
   title.append(element("span", "model-name", modelTitle(model)),
-    element("span", "model-vendor", model.id === "claude" ? model.model_label ?? model.provider : model.provider));
+    element("span", "model-vendor", model.access
+      ? "Duck.ai · " + ({ free: "Gratis", plus: "Plus", pro: "Pro" }[model.access] ?? "Acceso restringido")
+      : model.id === "claude" ? model.model_label ?? model.provider : model.provider));
 
   const errorState = model.status && !["available", "untested", "reported_model"].includes(model.status);
   const color = model.status === "available" ? "ok" : errorState ? "failed" : "";
@@ -114,9 +118,49 @@ function renderModels() {
   const focused = document.activeElement;
   const container = focused?.closest("#quick-models, #model-list");
   const focusedId = focused?.dataset.model;
-  quickModels.replaceChildren(...[...models.values()].map(model => modelButton(model, true)));
+  quickModels.replaceChildren(...[...models.values()].filter(model => !model.access).map(model => modelButton(model, true)));
   renderModelList();
   if (focusedId) container?.querySelector('[data-model="' + focusedId + '"]')?.focus({ preventScroll: true });
+}
+
+function updateModels(entries) {
+  for (const current of entries) {
+    const existing = models.get(current.id) ?? { id: current.id, icon: "◈" };
+    const model = Object.assign(existing, { actual_model: null, model_label: null }, current);
+    models.set(model.id, model);
+    const option = [...modelSelect.options].find(item => item.value === model.id);
+    if (model.access && model.access !== "free") option?.remove();
+    else if (option) option.textContent = modelTitle(model);
+    else modelSelect.add(new Option(modelTitle(model), model.id));
+  }
+}
+
+let loadingDuck = false;
+async function loadDuckModels() {
+  if (loadingDuck) return;
+  loadingDuck = true;
+  const note = byId("duck-catalog-note");
+  try {
+    const response = await fetch("/api/duck/models", { cache: "no-store" });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error?.message);
+    const currentIds = new Set(data.models.map(model => model.id));
+    for (const [id, model] of models) {
+      if (model.access && !currentIds.has(id)) {
+        models.delete(id);
+        [...modelSelect.options].find(option => option.value === id)?.remove();
+      }
+    }
+    updateModels(data.models);
+    if (modelSelect.selectedIndex < 0) modelSelect.selectedIndex = 0;
+    note.textContent = data.live ? "Catálogo de Duck.ai actualizado."
+      : "Duck.ai · Último catálogo registrado. " + (data.error ?? "");
+    selectModel();
+  } catch {
+    note.textContent = "No se pudo cargar el catálogo de Duck.ai.";
+  } finally {
+    loadingDuck = false;
+  }
 }
 
 async function loadStatus() {
@@ -128,18 +172,7 @@ async function loadStatus() {
     const response = await fetch("/api/status", { cache: "no-store" });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error?.message);
-    for (const current of data.models) {
-      if (!models.has(current.id)) {
-        const relative = [...models.values()].find(model => model.provider === current.provider);
-        const icon = relative?.icon ?? "◈";
-        models.set(current.id, { id: current.id, name: current.name, icon });
-        modelSelect.add(new Option(current.name, current.id));
-      }
-      const model = models.get(current.id);
-      Object.assign(model, { actual_model: null, model_label: null }, current);
-      const option = [...modelSelect.options].find(item => item.value === current.id);
-      if (option) option.textContent = modelTitle(model);
-    }
+    updateModels(data.models);
     if (data.limits) {
       const { chat, key, ip } = data.limits;
       const numbers = new Intl.NumberFormat("es-AR", { useGrouping: "always" });
@@ -199,7 +232,10 @@ function selectModel() {
 modelSelect.addEventListener("change", selectModel);
 modelSearch.addEventListener("input", renderModelList);
 window.addEventListener("hashchange", showRoute);
-byId("refresh").addEventListener("click", loadStatus);
+byId("refresh").addEventListener("click", () => {
+  void loadStatus();
+  void loadDuckModels();
+});
 byId("clear-chat").addEventListener("click", () => {
   chats.delete(modelSelect.value);
   prompt.value = "";
@@ -262,6 +298,7 @@ byId("chat-form").addEventListener("submit", async event => {
     chatNote.textContent = quotaNote;
     renderChat();
     void loadStatus();
+    if (id === "claude" || id.startsWith("duck/")) void loadDuckModels();
   }
 });
 prompt.addEventListener("keydown", event => {
@@ -336,3 +373,4 @@ byId("issue").addEventListener("click", async () => {
 showRoute();
 selectModel();
 void loadStatus();
+void loadDuckModels();
