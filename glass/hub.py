@@ -48,6 +48,7 @@ async def lifespan(app):
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 store = Store()
 catalog = providers()
+model_aliases = {"claude-haiku": "claude", "claude-haiku-5.5": "claude"}
 http_routes = {
     "/v1/models", "/v1/chat/completions", "/api/chat", "/api/keys", "/api/status"
 }
@@ -165,7 +166,8 @@ async def read_chat(request):
         raise APIError(400, "invalid_json", "Enviá un cuerpo JSON válido.") from exc
     if not isinstance(body, dict) or not isinstance(body.get("model"), str):
         raise APIError(400, "invalid_request", "Indicá el identificador de un modelo.")
-    provider = catalog.get(body["model"])
+    model = body["model"]
+    provider = catalog.get(model_aliases.get(model, model))
     if not provider:
         raise APIError(404, "model_not_found", "Ese modelo no está en el catálogo de OmniAI.")
     messages = body.get("messages")

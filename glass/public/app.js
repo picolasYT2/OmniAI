@@ -11,13 +11,13 @@ const modelSearch = byId("model-search");
 const routes = { chat: "Chat", modelos: "Modelos", api: "API" };
 const routeLinks = [...document.querySelectorAll("[data-route]")];
 const names = [
-  ["gemini-guest", "Gemini invitado", "Google · Avasz / HanaokaYuzu", "✦", "google"],
-  ["chatgpt", "ChatGPT invitado", "OpenAI · chatgpt-proxy", "◎", "openai"],
-  ["claude-haiku", "Claude Haiku", "Anthropic · Duck.ai", "✳", "anthropic"],
-  ["deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "DeepSeek · OVHcloud", "◈", "deepseek"],
-  ["nemotron-3.5-lightning", "Nemotron 3.5 Lightning", "NVIDIA · Kilo Gateway", "▧", "nvidia"],
+  ["gemini-guest", "Gemini invitado", "Google · Avasz / HanaokaYuzu", "✦"],
+  ["chatgpt", "ChatGPT invitado", "OpenAI · chatgpt-proxy", "◎"],
+  ["claude", "Claude automático", "Anthropic · Duck.ai", "✳︎"],
+  ["deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "DeepSeek · OVHcloud", "◈"],
+  ["nemotron-3.5-lightning", "Nemotron 3.5 Lightning", "NVIDIA · Kilo Gateway", "▧"],
 ];
-const models = new Map(names.map(([id, name, provider, icon, theme]) => [id, { id, name, provider, icon, theme }]));
+const models = new Map(names.map(([id, name, provider, icon]) => [id, { id, name, provider, icon }]));
 const chats = new Map();
 let example = "chat";
 let busy = false;
@@ -66,6 +66,10 @@ function showRoute() {
   document.title = routes[current] + " · OmniAI Glass";
 }
 
+function modelTitle(model) {
+  return model.id === "claude" ? model.name : model.model_label ?? model.name;
+}
+
 function modelButton(model, compact) {
   const row = document.createElement("button");
   row.type = "button";
@@ -73,11 +77,11 @@ function modelButton(model, compact) {
   row.dataset.model = model.id;
   row.setAttribute("aria-pressed", String(model.id === modelSelect.value));
   row.title = model.detail ?? "";
-  const mark = element("span", "model-icon " + model.theme, model.icon);
+  const mark = element("span", "model-icon", model.icon);
   mark.setAttribute("aria-hidden", "true");
   const title = element("span", "model-title", "");
-  title.append(element("span", "model-name", model.model_label ?? model.name),
-    element("span", "model-vendor", model.provider));
+  title.append(element("span", "model-name", modelTitle(model)),
+    element("span", "model-vendor", model.id === "claude" ? model.model_label ?? model.provider : model.provider));
 
   const errorState = model.status && !["available", "untested", "reported_model"].includes(model.status);
   const color = model.status === "available" ? "ok" : errorState ? "failed" : "";
@@ -127,14 +131,14 @@ async function loadStatus() {
     for (const current of data.models) {
       if (!models.has(current.id)) {
         const relative = [...models.values()].find(model => model.provider === current.provider);
-        const { icon = "◈", theme = "" } = relative ?? {};
-        models.set(current.id, { id: current.id, name: current.name, icon, theme });
+        const icon = relative?.icon ?? "◈";
+        models.set(current.id, { id: current.id, name: current.name, icon });
         modelSelect.add(new Option(current.name, current.id));
       }
       const model = models.get(current.id);
       Object.assign(model, { actual_model: null, model_label: null }, current);
       const option = [...modelSelect.options].find(item => item.value === current.id);
-      if (option) option.textContent = model.model_label ?? model.name;
+      if (option) option.textContent = modelTitle(model);
     }
     if (data.limits) {
       const { chat, key, ip } = data.limits;
@@ -231,7 +235,9 @@ byId("chat-form").addEventListener("submit", async event => {
   chats.set(id, current);
   busy = send.disabled = true;
   prompt.value = "";
-  chatNote.textContent = "Consultando " + models.get(id).name + "…";
+  chatNote.textContent = id === "claude"
+    ? "Buscando un Claude disponible. Puede tardar varios minutos."
+    : "Consultando " + models.get(id).name + "…";
   renderChat();
   try {
     const response = await fetch("/api/chat", {

@@ -9,10 +9,14 @@ import httpx
 
 
 GPT_MODELS = ("gpt-5.4", "gpt-5-4", "gpt-5-6-mini", "gpt-5-6", "gpt-5-5-mini", "gpt-5-5", "gpt-5-3-mini")
-HAIKU_MODELS = (
-    "claude-haiku-5-5", "claude-haiku-5.5", "anthropic/claude-haiku-5.5",
-    "claude-haiku-4-5", "claude-haiku-4.5", "anthropic/claude-haiku-4.5",
-)
+CLAUDE_CATALOG_TIMEOUT = 60
+CLAUDE_REPLY_TIMEOUT = 170
+CLAUDE_TOTAL_TIMEOUT = 270
+CLAUDE_FAMILIES = ("haiku", "sonnet", "opus")
+CLAUDE_RETRY_CODES = {
+    "model_unavailable", "model_mismatch", "provider_timeout",
+    "provider_unavailable", "provider_rate_limit",
+}
 DISPLAY_NAMES = {
     "gpt-5-6-mini": "GPT-5.6 Luna Mini", "gpt-5-6": "GPT-5.6 Luna",
     "gpt-5-5-mini": "GPT-5.5 Mini", "gpt-5-5": "GPT-5.5",
@@ -31,7 +35,6 @@ class Provider:
     key: str = ""
     aliases: tuple = ()
     model_preferences: tuple = ()
-    free_catalog_only: bool = False
     supports_token_cap: bool = True
     reports_requested_model: bool = False
 
@@ -46,12 +49,8 @@ def providers():
             Provider("chatgpt", "ChatGPT invitado", "OpenAI · chatgpt-proxy",
                      "https://chatgpt-proxy-chi-five.vercel.app/v1", "",
                      model_preferences=GPT_MODELS, supports_token_cap=False, reports_requested_model=True),
-            Provider("claude-haiku", "Claude Haiku", "Anthropic · Duck.ai",
-                     duck_base, "", duck_key, model_preferences=HAIKU_MODELS,
-                     free_catalog_only=True, supports_token_cap=False),
-            Provider("claude-haiku-5.5", "Claude Haiku 5.5", "Anthropic · Duck.ai",
-                     duck_base, "", duck_key, model_preferences=HAIKU_MODELS[:3],
-                     free_catalog_only=True, supports_token_cap=False),
+            Provider("claude", "Claude automático", "Anthropic · Duck.ai",
+                     duck_base, "", duck_key, supports_token_cap=False, reports_requested_model=True),
             Provider("deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "DeepSeek · OVHcloud",
                      "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1", "DeepSeek-V4.1-Flash-1017",
                      aliases=("deepseek/DeepSeek-V4.1-Flash-1017",)),
@@ -60,6 +59,15 @@ def providers():
                      aliases=("nvidia/nemotron-3.5-lightning",)),
         ]
     }
+
+
+def claude_id(model):
+    return model.rsplit("/", 1)[-1].casefold().replace(".", "-")
+
+
+def claude_priority(model):
+    family = claude_id(model).split("-")[1]
+    return CLAUDE_FAMILIES.index(family) if family in CLAUDE_FAMILIES else len(CLAUDE_FAMILIES)
 
 
 class ProviderError(Exception):
@@ -83,12 +91,16 @@ class Gateway:
         headers = {"Accept": "application/json"}
         if provider.key:
             headers["Authorization"] = f"Bearer {provider.key}"
+        if provider.id == "claude":
+            timeout = CLAUDE_CATALOG_TIMEOUT if data is None else CLAUDE_REPLY_TIMEOUT
+        else:
+            timeout = 25 if data is None else 80
         try:
-            async with asyncio.timeout(25 if data is None else 80):
+            async with asyncio.timeout(timeout):
                 async with self.client.stream(
                     "GET" if data is None else "POST",
                     provider.base.rstrip("/") + path,
-                    headers=headers, json=data,
+                    headers=headers, json=data, timeout=httpx.Timeout(timeout, connect=8),
                 ) as response:
                     status = response.status_code
                     if status == 429:
@@ -120,7 +132,7 @@ class Gateway:
         except (httpx.HTTPError, ValueError) as exc:
             raise ProviderError("El proveedor no respondió con datos válidos.") from exc
 
-    async def check_model(self, provider):
+    async def model_candidates(self, provider):
         cached = self.catalogs.get(provider.id)
         if cached and cached[0] > time.monotonic():
             return cached[1]
@@ -128,18 +140,25 @@ class Gateway:
         entries = payload.get("data")
         if not isinstance(entries, list):
             raise ProviderError("El catálogo del proveedor no es válido.")
-        eligible = {
-            entry["id"].casefold(): entry["id"] for entry in entries
-            if isinstance(entry, dict) and isinstance(entry.get("id"), str)
-            and (not provider.free_catalog_only or entry.get("access") == "free")
-        }
-        for model_id in provider.model_preferences:
-            if model_id in eligible:
-                model = eligible[model_id]
-                self.catalogs[provider.id] = (time.monotonic() + 60, model)
-                return model
-        raise ProviderError(f"{provider.name} no figura en el catálogo gratuito del proveedor.",
-                            "model_unavailable", 503)
+        entries = [entry for entry in entries if isinstance(entry, dict) and isinstance(entry.get("id"), str)]
+        if provider.id == "claude":
+            models = [
+                entry["id"] for entry in entries if entry.get("access") == "free"
+                and claude_id(entry["id"]).startswith("claude-")
+            ]
+            models.sort(key=claude_priority)
+            candidates = tuple(dict.fromkeys(models))
+            if not candidates:
+                raise ProviderError("Duck.ai no ofrece un Claude gratuito en este momento.",
+                                    "model_unavailable", 503)
+        else:
+            eligible = {entry["id"].casefold(): entry["id"] for entry in entries}
+            candidates = tuple(eligible[model] for model in provider.model_preferences if model in eligible)[:1]
+            if not candidates:
+                raise ProviderError(f"{provider.name} no figura en el catálogo del proveedor.",
+                                    "model_unavailable", 503)
+        self.catalogs[provider.id] = (time.monotonic() + 60, candidates)
+        return candidates
 
     def record(self, provider, state, detail, **extra):
         self.states[provider.id] = {
@@ -154,8 +173,7 @@ class Gateway:
             state = {"status": "untested", "detail": "Todavía no hay una prueba de inferencia."}
         return {"id": provider.id, "name": provider.name, "provider": provider.owner, **state}
 
-    async def infer(self, provider, payload):
-        model = await self.check_model(provider) if provider.model_preferences else provider.model
+    async def infer_model(self, provider, payload, model):
         upstream = {**payload, "model": model, "stream": False}
         if not provider.supports_token_cap:
             upstream.pop("max_tokens")
@@ -165,12 +183,12 @@ class Gateway:
         actual = headers.get("x-actual-model") or headers.get("x-upstream-model") or result.get("actual_model")
         reported = actual or result.get("model")
         accepted = {model.casefold(), *(alias.casefold() for alias in provider.aliases)}
-        if provider.id.startswith("claude-haiku"):
-            version = re.sub(r"[^\d]", "", model)
-            accepted.update(alias for alias in HAIKU_MODELS if re.sub(r"[^\d]", "", alias) == version)
-        if actual and provider.reports_requested_model:
+        if actual and provider.id == "chatgpt":
             accepted.update(provider.model_preferences)
-        if not isinstance(reported, str) or reported.casefold() not in accepted:
+        matches = isinstance(reported, str) and reported.casefold() in accepted
+        if provider.id == "claude" and isinstance(reported, str):
+            matches = claude_id(reported) == claude_id(model)
+        if not matches:
             raise ProviderError("El proveedor no confirmó el modelo solicitado.", "model_mismatch", 502)
         choices = result.get("choices")
         if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
@@ -181,10 +199,31 @@ class Gateway:
             raise ProviderError("El proveedor no devolvió texto utilizable.")
         return result, content, reported, not provider.reports_requested_model or bool(actual)
 
+    async def infer(self, provider, payload):
+        if provider.id != "claude":
+            candidates = await self.model_candidates(provider) if provider.model_preferences else (provider.model,)
+            return await self.infer_model(provider, payload, candidates[0])
+
+        try:
+            async with asyncio.timeout(CLAUDE_TOTAL_TIMEOUT):
+                candidates = await self.model_candidates(provider)
+                previous = self.states.get(provider.id, {}).get("actual_model")
+                if previous:
+                    candidates = sorted(candidates, key=lambda model: claude_id(model) != claude_id(previous))
+                for attempt, model in enumerate(candidates, start=1):
+                    try:
+                        return await self.infer_model(provider, payload, model)
+                    except ProviderError as exc:
+                        if exc.code not in CLAUDE_RETRY_CODES or attempt == len(candidates):
+                            raise
+        except TimeoutError as exc:
+            raise ProviderError("Claude no respondió dentro de los 4 minutos y 30 segundos de espera.",
+                                "provider_timeout", 504) from exc
+
     async def complete(self, provider, payload):
         if not provider.base:
             raise ProviderError("Falta conectar el servicio backend.", "provider_unconfigured", 503)
-        slot = self.slots["claude-haiku"] if provider.id.startswith("claude-haiku") else self.slots[provider.id]
+        slot = self.slots[provider.id]
         if slot.locked():
             raise ProviderError("El proveedor ya tiene consultas en curso. Probá de nuevo.",
                                 "provider_busy", 503)
@@ -195,15 +234,17 @@ class Gateway:
                 self.record(provider, exc.code, str(exc))
                 raise
         label = DISPLAY_NAMES.get(model.casefold(), model)
-        if provider.id.startswith("claude-haiku"):
-            version = re.sub(r"[^\d]", "", model)
-            label = f"Claude Haiku {version[0]}.{version[1]}" if len(version) == 2 else model
+        if provider.id == "claude":
+            match = re.fullmatch(r"claude-([a-z]+)-(\d+)-(\d+)(?:-\d{8})?", claude_id(model))
+            if match:
+                family, major, minor = match.groups()
+                label = f"Claude {family.title()} {major}.{minor}"
         detail = "El proveedor respondió con el modelo indicado."
         if not verified:
             detail = "El proxy respondió y reportó este ID. El modelo ejecutado no se pudo confirmar."
         self.record(provider, "available" if verified else "reported_model", detail,
                     actual_model=model, model_label=label)
-        if provider.id == "chatgpt" or provider.id == "claude-haiku":
+        if provider.id in ("chatgpt", "claude"):
             result["served_model"] = model
         result["x_omniai"] = {"provider": provider.owner, "reported_model": model, "model_verified": verified}
         return result, content
