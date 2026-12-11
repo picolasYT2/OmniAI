@@ -8,7 +8,10 @@ from dataclasses import dataclass
 import httpx
 
 
-GPT_MODELS = ("gpt-5.4", "gpt-5-4", "gpt-5-6-mini", "gpt-5-6", "gpt-5-5-mini", "gpt-5-5", "gpt-5-3-mini")
+GPT_MODELS = (
+    "gpt-6", "gpt-6-mini", "gpt-5.4", "gpt-5-4", "gpt-5-6-mini", "gpt-5-6",
+    "gpt-5-5-mini", "gpt-5-5", "gpt-5-3-mini",
+)
 CLAUDE_CATALOG_TIMEOUT = 60
 CLAUDE_REPLY_TIMEOUT = 170
 CLAUDE_TOTAL_TIMEOUT = 270
@@ -18,6 +21,7 @@ CLAUDE_RETRY_CODES = {
     "provider_unavailable", "provider_rate_limit",
 }
 DISPLAY_NAMES = {
+    "gpt-6": "GPT-6", "gpt-6-mini": "GPT-6 Mini",
     "gpt-5-6-mini": "GPT-5.6 Luna Mini", "gpt-5-6": "GPT-5.6 Luna",
     "gpt-5-5-mini": "GPT-5.5 Mini", "gpt-5-5": "GPT-5.5",
     "gpt-5-3-mini": "GPT-5.3 Mini", "gpt-5.4": "GPT-5.4", "gpt-5-4": "GPT-5.4",
@@ -115,6 +119,12 @@ class Gateway:
                     if status in (401, 403):
                         raise ProviderError(f"El proveedor rechazó el acceso (HTTP {status}).",
                                             "provider_access_denied", 503)
+                    if provider.id == "claude" and status in (502, 503):
+                        if data is None:
+                            raise ProviderError("DuckAPI no pudo leer el catálogo gratuito de Duck.ai.",
+                                                "provider_unavailable", 503)
+                        raise ProviderError("DuckAPI no recibió una respuesta de Claude.",
+                                            "provider_unavailable", 502)
                     if status != 200:
                         raise ProviderError(f"El proveedor devolvió HTTP {status}.")
                     raw = bytearray()
