@@ -6,14 +6,18 @@ const prompt = byId("prompt");
 const send = byId("send");
 const chatNote = byId("chat-note");
 const modelList = byId("model-list");
+const quickModels = byId("quick-models");
+const modelSearch = byId("model-search");
+const routes = { chat: "Chat", modelos: "Modelos", api: "API" };
+const routeLinks = [...document.querySelectorAll("[data-route]")];
 const names = [
-  ["gemini-guest", "Gemini invitado", "Google · Avasz / HanaokaYuzu", "✦"],
-  ["chatgpt", "ChatGPT invitado", "OpenAI · chatgpt-proxy", "◎"],
-  ["claude-haiku", "Claude Haiku", "Anthropic · Duck.ai", "✳"],
-  ["deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "DeepSeek · OVHcloud", "◈"],
-  ["nemotron-3.5-lightning", "Nemotron 3.5 Lightning", "NVIDIA · Kilo Gateway", "▧"],
+  ["gemini-guest", "Gemini invitado", "Google · Avasz / HanaokaYuzu", "✦", "google"],
+  ["chatgpt", "ChatGPT invitado", "OpenAI · chatgpt-proxy", "◎", "openai"],
+  ["claude-haiku", "Claude Haiku", "Anthropic · Duck.ai", "✳", "anthropic"],
+  ["deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "DeepSeek · OVHcloud", "◈", "deepseek"],
+  ["nemotron-3.5-lightning", "Nemotron 3.5 Lightning", "NVIDIA · Kilo Gateway", "▧", "nvidia"],
 ];
-const models = new Map(names.map(([id, name, provider, icon]) => [id, { id, name, provider, icon }]));
+const models = new Map(names.map(([id, name, provider, icon, theme]) => [id, { id, name, provider, icon, theme }]));
 const chats = new Map();
 let example = "chat";
 let busy = false;
@@ -46,45 +50,103 @@ function stateLabel(state) {
   return labels[state] ?? (state ? "Con error" : "Sin datos");
 }
 
-function renderModels() {
-  modelList.replaceChildren();
-  for (const model of models.values()) {
-    const row = document.createElement("button");
-    row.type = "button";
-    row.className = "model-row";
-    row.setAttribute("aria-pressed", String(model.id === modelSelect.value));
-    row.title = model.detail ?? "";
-    const mark = element("span", "model-icon", model.icon);
-    mark.setAttribute("aria-hidden", "true");
-    const title = element("span", "model-title", "");
-    title.append(element("span", "model-name", model.model_label ?? model.name),
-      element("span", "model-vendor", model.provider));
-    const errorState = model.status && !["available", "untested", "reported_model"].includes(model.status);
-    const color = model.status === "available" ? "ok" : errorState ? "failed" : "";
-    row.append(mark, title, element("span", "state " + color, stateLabel(model.status)));
-    row.addEventListener("click", () => {
-      modelSelect.value = model.id;
-      selectModel();
-      byId("chat").scrollIntoView({ block: "start" });
-      prompt.focus({ preventScroll: true });
-    });
-    modelList.append(row);
+function currentRoute() {
+  const route = location.hash.slice(1);
+  return Object.hasOwn(routes, route) ? route : "chat";
+}
+
+function showRoute() {
+  const current = currentRoute();
+  for (const route of Object.keys(routes)) byId(route).hidden = route !== current;
+  for (const link of routeLinks) {
+    if (link.dataset.route === current) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
   }
+  byId("view-label").textContent = routes[current];
+  document.title = routes[current] + " · OmniAI Glass";
+}
+
+function modelButton(model, compact) {
+  const row = document.createElement("button");
+  row.type = "button";
+  row.className = "model-row";
+  row.dataset.model = model.id;
+  row.setAttribute("aria-pressed", String(model.id === modelSelect.value));
+  row.title = model.detail ?? "";
+  const mark = element("span", "model-icon " + model.theme, model.icon);
+  mark.setAttribute("aria-hidden", "true");
+  const title = element("span", "model-title", "");
+  title.append(element("span", "model-name", model.model_label ?? model.name),
+    element("span", "model-vendor", model.provider));
+
+  const errorState = model.status && !["available", "untested", "reported_model"].includes(model.status);
+  const color = model.status === "available" ? "ok" : errorState ? "failed" : "";
+  const state = element("span", "state " + color, stateLabel(model.status));
+  if (compact) state.classList.add("dot-state");
+  row.append(mark, title, state);
+  row.addEventListener("click", () => {
+    modelSelect.value = model.id;
+    selectModel();
+    if (currentRoute() !== "chat") {
+      window.addEventListener("hashchange", () => prompt.focus({ preventScroll: true }), { once: true });
+      location.hash = "chat";
+    } else {
+      prompt.focus({ preventScroll: true });
+    }
+  });
+  return row;
+}
+
+function renderModelList() {
+  const term = modelSearch.value.trim().toLowerCase();
+  const rows = [...models.values()].filter(model =>
+    [model.name, model.model_label, model.id, model.provider].some(value => value?.toLowerCase().includes(term))
+  ).map(model => modelButton(model, false));
+  modelList.replaceChildren(...rows);
+  if (!rows.length) modelList.append(element("p", "models-note", "No hay modelos que coincidan con tu búsqueda."));
+}
+
+function renderModels() {
+  const focused = document.activeElement;
+  const container = focused?.closest("#quick-models, #model-list");
+  const focusedId = focused?.dataset.model;
+  quickModels.replaceChildren(...[...models.values()].map(model => modelButton(model, true)));
+  renderModelList();
+  if (focusedId) container?.querySelector('[data-model="' + focusedId + '"]')?.focus({ preventScroll: true });
 }
 
 async function loadStatus() {
   const button = byId("refresh");
+  if (button.disabled) return;
   button.disabled = true;
+  byId("models-note").textContent = "Actualizando estado…";
   try {
     const response = await fetch("/api/status", { cache: "no-store" });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error?.message);
     for (const current of data.models) {
-      if (!models.has(current.id)) continue;
+      if (!models.has(current.id)) {
+        const relative = [...models.values()].find(model => model.provider === current.provider);
+        const { icon = "◈", theme = "" } = relative ?? {};
+        models.set(current.id, { id: current.id, name: current.name, icon, theme });
+        modelSelect.add(new Option(current.name, current.id));
+      }
       const model = models.get(current.id);
       Object.assign(model, { actual_model: null, model_label: null }, current);
       const option = [...modelSelect.options].find(item => item.value === current.id);
       if (option) option.textContent = model.model_label ?? model.name;
+    }
+    if (data.limits) {
+      const { chat, key, ip } = data.limits;
+      const numbers = new Intl.NumberFormat("es-AR", { useGrouping: "always" });
+      if (Number.isFinite(key) && Number.isFinite(ip)) {
+        byId("api-limits").textContent = numbers.format(key) + " consultas por clave y " +
+          numbers.format(ip) + " solicitudes por IP al día. Las cuotas se reinician a las 00:00 UTC.";
+      }
+      if (Number.isFinite(chat) && !quotaNote.startsWith("Te quedan")) {
+        quotaNote = numbers.format(chat) + " consultas de chat por IP al día.";
+        if (!busy) chatNote.textContent = quotaNote;
+      }
     }
     byId("models-note").textContent = "El estado se actualiza al consultar un modelo.";
   } catch (error) {
@@ -107,7 +169,8 @@ function renderChat() {
   for (const message of messages) {
     const block = element("article", "message " + message.role, "");
     const author = message.role === "user" ? "Vos" :
-      message.model ?? models.get(modelSelect.value).name;
+      message.role === "error" ? "Error del proveedor" :
+        message.model ?? models.get(modelSelect.value).name;
     block.append(element("span", "", author), element("p", "", message.content));
     history.append(block);
   }
@@ -117,7 +180,9 @@ function renderChat() {
 function updateProviderNote() {
   const model = models.get(modelSelect.value);
   const label = model.model_label ?? model.name;
-  byId("selected-provider").textContent = model.detail ? label + " · " + model.detail : model.provider;
+  const note = byId("selected-provider");
+  note.textContent = label + " · " + stateLabel(model.status);
+  note.title = model.detail ?? model.provider;
 }
 
 function selectModel() {
@@ -128,16 +193,19 @@ function selectModel() {
 }
 
 modelSelect.addEventListener("change", selectModel);
+modelSearch.addEventListener("input", renderModelList);
+window.addEventListener("hashchange", showRoute);
 byId("refresh").addEventListener("click", loadStatus);
 byId("clear-chat").addEventListener("click", () => {
   chats.delete(modelSelect.value);
-  chatNote.textContent = quotaNote;
+  prompt.value = "";
+  if (!busy) chatNote.textContent = quotaNote;
   renderChat();
   prompt.focus();
 });
 for (const button of empty.querySelectorAll("button")) {
   button.addEventListener("click", () => {
-    prompt.value = button.textContent;
+    prompt.value = button.dataset.prompt;
     prompt.focus();
   });
 }
@@ -182,7 +250,7 @@ byId("chat-form").addEventListener("submit", async event => {
   } catch (error) {
     current.pop();
     current.push({ role: "error", content: error.message || "No pudimos contactar al servidor. Probá de nuevo." });
-    if (modelSelect.value === id && !prompt.value) prompt.value = input;
+    if (chats.get(id) === current && modelSelect.value === id && !prompt.value) prompt.value = input;
   } finally {
     busy = send.disabled = false;
     chatNote.textContent = quotaNote;
@@ -232,6 +300,7 @@ async function copy(value, note, success) {
     note.textContent = success;
   } catch {
     note.textContent = "Seleccioná el texto para copiarlo manualmente.";
+    if (note === byId("key-status")) byId("key").select();
   }
 }
 
@@ -258,5 +327,6 @@ byId("issue").addEventListener("click", async () => {
   }
 });
 
+showRoute();
 selectModel();
 void loadStatus();

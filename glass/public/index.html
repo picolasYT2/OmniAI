@@ -3,98 +3,120 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0c0c0f">
   <meta name="color-scheme" content="dark">
-  <meta name="description" content="Explorá modelos de IA y creá tus claves API sin registro.">
-  <title>OmniAI Hub · Picolas</title>
+  <meta name="description" content="Probá modelos de IA y creá tus claves API sin registro.">
+  <title>OmniAI Glass · Picolas</title>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <header class="top">
-    <div class="top-inner">
-      <a class="brand" href="#inicio"><span class="brand-mark" aria-hidden="true"><i></i></span>OmniAI <b>Hub</b></a>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="#chat"><span class="brand-mark" aria-hidden="true">◈</span><span>OmniAI <b>Glass</b></span></a>
       <nav aria-label="Navegación principal">
-        <a href="#chat">Chat</a>
-        <a href="#modelos">Modelos</a>
-        <a href="#api">API</a>
+        <a href="#chat" data-route="chat" aria-current="page"><span aria-hidden="true">◫</span>Chat</a>
+        <a href="#modelos" data-route="modelos"><span aria-hidden="true">◈</span>Modelos</a>
+        <a href="#api" data-route="api"><span aria-hidden="true">⌘</span>API</a>
       </nav>
-      <a class="button top-key" href="#api">Crear clave <span aria-hidden="true">↗</span></a>
-    </div>
-  </header>
-  <main id="inicio">
-    <section class="hero" aria-labelledby="title">
-      <div class="hero-copy">
-        <h1 id="title">Probá modelos.<br><span>Conectá tu app.</span></h1>
-        <p>Chateá con Gemini, ChatGPT y otros modelos desde un mismo lugar. Generá tu clave API gratis, sin registro.</p>
-        <div class="actions">
-          <a class="button primary" href="#chat">Abrir chat <span aria-hidden="true">↗</span></a>
-          <a class="button secondary" href="#api">Ver la API</a>
-        </div>
-      </div>
-      <div class="optics" aria-hidden="true"><i></i><i></i><i></i><b></b></div>
-    </section>
+      <div class="credit">Desarrollado por <strong>Picolas</strong></div>
+    </aside>
 
     <div class="workspace">
-      <section id="chat" class="panel chat" aria-labelledby="chat-title">
-        <div class="panel-heading">
-          <div><h2 id="chat-title">Chat de prueba</h2><p id="selected-provider">Elegí un modelo para empezar.</p></div>
-          <button class="button compact" id="clear-chat" type="button">Nuevo chat</button>
-        </div>
-        <div class="conversation" id="history" role="log" aria-label="Conversación" aria-live="polite">
-          <div class="empty" id="empty">
-            <span class="empty-mark" aria-hidden="true">✳</span>
-            <h3>¿Qué querés probar?</h3>
-            <div class="suggestions">
-              <button type="button">Explicame cómo funciona una API</button>
-              <button type="button">Dame una idea para una app</button>
+      <header class="topbar">
+        <div class="location"><span>OmniAI Glass</span><span aria-hidden="true">/</span><strong id="view-label">Chat</strong></div>
+        <a class="button top-key" href="#api">Clave API <span aria-hidden="true">↗</span></a>
+      </header>
+
+      <main>
+        <section id="chat" class="view chat-view" aria-labelledby="chat-title">
+          <div class="chat-panel">
+            <header class="chat-toolbar">
+              <div><h1 id="chat-title">Chat</h1><p id="selected-provider">Cargando modelo…</p></div>
+              <button class="button" id="clear-chat" type="button"><span aria-hidden="true">+</span> Nuevo chat</button>
+            </header>
+            <div class="conversation" id="history" role="log" aria-label="Conversación" aria-live="polite">
+              <div class="empty" id="empty">
+                <div class="orb" aria-hidden="true"><i></i><i></i><i></i></div>
+                <h2>¿Qué querés probar?</h2>
+                <p>Elegí un modelo y empezá a conversar.</p>
+                <div class="suggestions">
+                  <button type="button" data-prompt="Explicame cómo funciona una API con un ejemplo simple."><span aria-hidden="true">⌘</span> Entender una API <span aria-hidden="true">↗</span></button>
+                  <button type="button" data-prompt="Dame una idea para una app que pueda crear en un fin de semana."><span aria-hidden="true">✧</span> Crear una app <span aria-hidden="true">↗</span></button>
+                  <button type="button" data-prompt="Ayudame a preparar una presentación corta en inglés."><span aria-hidden="true">◫</span> Practicar inglés <span aria-hidden="true">↗</span></button>
+                </div>
+              </div>
+            </div>
+            <div class="compose-area">
+              <form id="chat-form" class="compose">
+                <label class="visually-hidden" for="prompt">Tu mensaje</label>
+                <textarea id="prompt" rows="2" maxlength="10000" placeholder="Escribí tu mensaje…" required></textarea>
+                <div class="compose-toolbar">
+                  <label class="visually-hidden" for="model">Modelo</label>
+                  <select id="model"></select>
+                  <button class="send" id="send" type="submit" aria-label="Enviar mensaje">↑</button>
+                </div>
+              </form>
+              <p class="chat-note" id="chat-note" aria-live="polite">50 consultas de chat por IP al día.</p>
             </div>
           </div>
-        </div>
-        <div class="compose-area">
-          <form id="chat-form" class="compose">
-            <label class="visually-hidden" for="prompt">Tu mensaje</label>
-            <textarea id="prompt" rows="2" maxlength="10000" placeholder="Escribí tu mensaje…" required></textarea>
-            <div class="compose-toolbar">
-              <label class="visually-hidden" for="model">Modelo</label>
-              <select id="model"></select>
-              <button class="send" id="send" type="submit" aria-label="Enviar mensaje">↑</button>
+
+          <aside class="chat-aside" aria-labelledby="quick-title">
+            <div class="rail-header"><h2 id="quick-title">Modelos</h2><a href="#modelos">Ver todos <span aria-hidden="true">↗</span></a></div>
+            <div id="quick-models" class="quick-models"></div>
+            <div class="rail-api">
+              <span class="rail-icon" aria-hidden="true">⌘</span>
+              <h2>API para tus proyectos</h2>
+              <p>Conectá tu app con la API compatible con OpenAI.</p>
+              <a href="#api">Configurar API <span aria-hidden="true">↗</span></a>
             </div>
-          </form>
-          <p class="chat-note" id="chat-note" aria-live="polite">50 consultas de chat por IP al día.</p>
-        </div>
-      </section>
+          </aside>
+        </section>
 
-      <section id="modelos" class="panel models" aria-labelledby="models-title">
-        <div class="panel-heading"><div><h2 id="models-title">Modelos</h2><p>Estado de cada proveedor</p></div>
-          <button class="icon-button" id="refresh" type="button" aria-label="Actualizar estados" title="Actualizar estados">↻</button>
-        </div>
-        <div id="model-list" class="model-list"></div>
-        <p id="models-note" class="models-note" aria-live="polite">El estado se actualiza al consultar un modelo.</p>
-      </section>
+        <section id="modelos" class="view page" aria-labelledby="models-title" hidden>
+          <header class="page-header">
+            <h1 id="models-title">Explorá los modelos</h1>
+            <p>Consultá el estado de cada proveedor y elegí un modelo para abrirlo en el chat.</p>
+          </header>
+          <div class="catalog-toolbar">
+            <label class="model-search"><span aria-hidden="true">⌕</span><input id="model-search" type="search" placeholder="Buscar por modelo o proveedor" aria-label="Buscar por modelo o proveedor"></label>
+            <button class="button" id="refresh" type="button"><span aria-hidden="true">↻</span> Actualizar</button>
+          </div>
+          <p id="models-note" class="models-note" aria-live="polite">Cargando estado de los proveedores…</p>
+          <div id="model-list" class="model-list"></div>
+        </section>
+
+        <section id="api" class="view page" aria-labelledby="api-title" hidden>
+          <header class="page-header">
+            <h1 id="api-title">API de OmniAI Glass</h1>
+            <p>Generá una clave gratis y usá los modelos con un cliente compatible con OpenAI.</p>
+          </header>
+          <div class="api-grid">
+            <section class="api-card" aria-labelledby="key-title">
+              <span class="rail-icon" aria-hidden="true">⌘</span>
+              <h2 id="key-title">Tu clave API</h2>
+              <p id="api-limits">250 consultas por clave y 5.000 solicitudes por IP al día. Las cuotas se reinician a las 00:00 UTC.</p>
+              <button id="issue" class="button primary" type="button">Generar clave <span aria-hidden="true">↗</span></button>
+              <div class="key-box" id="key-box" hidden>
+                <label class="visually-hidden" for="key">Tu clave generada</label><input id="key" readonly>
+                <button id="copy-key" class="button" type="button">Copiar</button>
+              </div>
+              <p id="key-status" class="feedback" aria-live="polite"></p>
+            </section>
+            <section class="code-box" aria-labelledby="example-title">
+              <h2 id="example-title">Ejemplos con cURL</h2>
+              <div class="code-tabs" role="group" aria-label="Ejemplos de la API">
+                <button type="button" data-example="chat" aria-pressed="true">Chat</button>
+                <button type="button" data-example="models" aria-pressed="false">Modelos</button>
+                <button type="button" id="copy-example" aria-label="Copiar ejemplo">Copiar</button>
+              </div>
+              <pre><code id="example"></code></pre>
+              <p id="example-note" class="feedback" aria-live="polite"></p>
+            </section>
+          </div>
+        </section>
+      </main>
     </div>
-
-    <section id="api" class="panel api" aria-labelledby="api-title">
-      <div class="api-copy">
-        <h2 id="api-title">Tu clave API</h2>
-        <p>Generá una clave y usá los modelos desde tu código con un cliente compatible con OpenAI.</p>
-        <button id="issue" class="button primary" type="button">Generar clave <span aria-hidden="true">↗</span></button>
-        <p id="key-status" class="key-status" aria-live="polite">250 consultas por clave y 5.000 solicitudes por IP al día. Las cuotas se reinician a las 00:00 UTC.</p>
-        <div class="key-box" id="key-box" hidden>
-          <label class="visually-hidden" for="key">Tu clave generada</label><input id="key" readonly>
-          <button id="copy-key" class="button compact" type="button">Copiar</button>
-        </div>
-      </div>
-      <div class="code-box">
-        <div class="code-tabs" role="group" aria-label="Ejemplos de la API">
-          <button type="button" data-example="chat" aria-pressed="true">Chat</button>
-          <button type="button" data-example="models" aria-pressed="false">Modelos</button>
-          <button type="button" id="copy-example" aria-label="Copiar ejemplo">Copiar</button>
-        </div>
-        <pre><code id="example"></code></pre>
-        <p id="example-note" aria-live="polite"></p>
-      </div>
-    </section>
-    <footer><span>OmniAI Hub</span><span>Creado por Picolas</span></footer>
-  </main>
+  </div>
 </body>
 </html>
