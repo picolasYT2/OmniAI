@@ -8,7 +8,7 @@ const chatNote = byId("chat-note");
 const modelList = byId("model-list");
 const quickModels = byId("quick-models");
 const modelSearch = byId("model-search");
-const routes = { chat: "Chat", modelos: "Modelos", api: "API" };
+const routes = { inicio: "Inicio", chat: "Chat", modelos: "Modelos", api: "API" };
 const routeLinks = [...document.querySelectorAll("[data-route]")];
 const names = [
   ["gemini-guest", "Gemini invitado", "Google · Avasz / HanaokaYuzu", "✦"],
@@ -54,18 +54,23 @@ function stateLabel(state) {
 
 function currentRoute() {
   const route = location.hash.slice(1);
-  return Object.hasOwn(routes, route) ? route : "chat";
+  return Object.hasOwn(routes, route) ? route : "inicio";
 }
 
 function showRoute() {
   const current = currentRoute();
+  const previous = document.activeElement?.closest(".view");
   for (const route of Object.keys(routes)) byId(route).hidden = route !== current;
   for (const link of routeLinks) {
     if (link.dataset.route === current) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  byId("view-label").textContent = routes[current];
-  document.title = routes[current] + " · OmniAI Glass";
+  document.title = current === "inicio" ? "OmniAI Glass · Picolas" : routes[current] + " · OmniAI Glass";
+  if (previous?.hidden) {
+    const heading = byId(current).querySelector("h1");
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+  }
 }
 
 function modelTitle(model) {
@@ -232,7 +237,10 @@ function selectModel() {
 
 modelSelect.addEventListener("change", selectModel);
 modelSearch.addEventListener("input", renderModelList);
-window.addEventListener("hashchange", showRoute);
+window.addEventListener("hashchange", () => {
+  showRoute();
+  window.scrollTo(0, 0);
+});
 byId("refresh").addEventListener("click", () => {
   void loadStatus();
   void loadDuckModels();
