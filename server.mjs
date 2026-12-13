@@ -1,10 +1,11 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 const MAX_REQUEST_BYTES = 1024 * 1024;
 const CATALOG_TTL_MS = 30_000;
+const GPT_ALIAS = 'gpt6';
+const GPT_MODEL = 'gpt-6';
 
 class ApiError extends Error {
   constructor(status, code, message, headers) {
@@ -16,9 +17,8 @@ class ApiError extends Error {
 }
 
 function readConfig(env) {
-  if (!env.VERTICE_API_KEY?.trim()) throw new Error('Configurá VERTICE_API_KEY.');
   const providers = new Map();
-  for (const id of ['duck', 'glm', 'qwen']) {
+  for (const id of ['gpt', 'glm', 'qwen']) {
     const prefix = id.toUpperCase();
     const base = env[prefix + '_BASE_URL']?.trim();
     const key = env[prefix + '_API_KEY']?.trim();
@@ -33,7 +33,7 @@ function readConfig(env) {
     }
     providers.set(id, {
       id, enabled: true, url, key,
-      allowedModels: filter?.length ? new Set(filter) : null,
+      allowedModels: id === 'gpt' ? new Set([GPT_MODEL]) : filter?.length ? new Set(filter) : null,
     });
   }
 
@@ -47,15 +47,12 @@ function readConfig(env) {
 
   return {
     providers,
-    digest: digest(env.VERTICE_API_KEY.trim()),
     host: env.HOST || '127.0.0.1',
     port: readInt('PORT', 8787, 65535),
     catalogTimeout: readInt('CATALOG_TIMEOUT_MS', 15000, 120000),
     chatTimeout: readInt('CHAT_TIMEOUT_MS', 180000, 600000),
   };
 }
-
-const digest = value => createHash('sha256').update(value).digest();
 
 function sendJson(res, status, value, headers) {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
@@ -128,11 +125,13 @@ async function fetchCatalog(provider, timeout) {
     for (const entry of result.data) {
       if (typeof entry?.id !== 'string' || !entry.id) continue;
       if (provider.allowedModels && !provider.allowedModels.has(entry.id)) continue;
-      if (provider.id === 'duck' && typeof entry.access === 'string' && entry.access !== 'free') continue;
       ids.add(entry.id);
     }
     const models = [...ids].map(id => ({
-      id: provider.id + '/' + id, object: 'model', created: 0, owned_by: provider.id,
+      id: provider.id === 'gpt' ? GPT_ALIAS : provider.id + '/' + id,
+      object: 'model',
+      created: 0,
+      owned_by: provider.id === 'gpt' ? 'openai' : provider.id,
     }));
     const catalog = { state: models.length ? 'ok' : 'empty', models, expiresAt: Date.now() + CATALOG_TTL_MS };
     provider.catalog = catalog;
@@ -150,10 +149,12 @@ async function chat(req, res, config) {
     throw new ApiError(400, 'invalid_request', 'Enviá model, messages y, opcionalmente, stream como booleano.');
   }
   const separator = body.model.indexOf('/');
-  const provider = config.providers.get(body.model.slice(0, separator));
-  const model = body.model.slice(separator + 1);
-  if (separator < 1 || !provider || !model.trim()) {
-    throw new ApiError(400, 'invalid_model', 'Usá un ID de /v1/models, con el formato proveedor/modelo.');
+  const isGpt = body.model === GPT_ALIAS;
+  const providerId = isGpt ? 'gpt' : body.model.slice(0, separator);
+  const provider = config.providers.get(providerId);
+  const model = isGpt ? GPT_MODEL : body.model.slice(separator + 1);
+  if (!provider || !model.trim() || (!isGpt && (separator < 1 || providerId === 'gpt'))) {
+    throw new ApiError(400, 'invalid_model', 'Usá un ID de /v1/models.');
   }
   if (!provider.enabled) {
     throw new ApiError(503, 'provider_disabled', 'El proveedor ' + provider.id + ' todavía no está configurado.');
@@ -211,15 +212,19 @@ const config = readConfig(process.env);
 const server = createServer(async (req, res) => {
   try {
     const path = new URL(req.url, 'http://localhost').pathname;
+    res.setHeader('access-control-allow-origin', '*');
+    res.setHeader('access-control-expose-headers', 'Retry-After');
+    if (req.method === 'OPTIONS' && ['/v1/models', '/v1/providers', '/v1/chat/completions'].includes(path)) {
+      res.writeHead(204, {
+        'access-control-allow-methods': 'GET, POST, OPTIONS',
+        'access-control-allow-headers': 'Authorization, Content-Type',
+      });
+      res.end();
+      return;
+    }
     if (req.method === 'GET' && (path === '/health' || path === '/')) {
       sendJson(res, 200, { status: 'ok', service: 'Vértice API' });
       return;
-    }
-    const key = /^Bearer ([^\s]+)$/i.exec(req.headers.authorization ?? '')?.[1];
-    if (!key || !timingSafeEqual(config.digest, digest(key))) {
-      throw new ApiError(401, 'invalid_api_key', 'Enviá tu clave de Vértice en Authorization: Bearer.', {
-        'www-authenticate': 'Bearer',
-      });
     }
     if (req.method === 'GET' && (path === '/v1/models' || path === '/v1/providers')) {
       const providers = [...config.providers.values()];

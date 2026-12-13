@@ -1,13 +1,8 @@
 const base = (process.env.VERTICE_URL || 'http://127.0.0.1:8787').replace(/\/$/, '');
-const key = process.env.VERTICE_API_KEY;
-if (!key) throw new Error('Configurá VERTICE_API_KEY.');
-const headers = { authorization: 'Bearer ' + key };
-
 async function call(path, options = {}) {
   const response = await fetch(base + path, {
     signal: AbortSignal.timeout(240_000),
     ...options,
-    headers: { ...headers, ...options.headers },
   });
   if (!response.ok) {
     const body = await response.json().catch(() => null);
@@ -18,12 +13,10 @@ async function call(path, options = {}) {
 
 const { data } = await (await call('/v1/models')).json();
 const requested = process.argv.slice(2).filter(value => value !== '--stream');
-const models = requested.length ? requested : ['duck/', 'glm/', 'qwen/'].map(prefix => {
-  if (prefix === 'duck/' && data.some(row => row.id === 'duck/claude-haiku-4-5')) {
-    return 'duck/claude-haiku-4-5';
-  }
-  return data.find(row => row.id.startsWith(prefix))?.id ?? prefix;
-});
+const models = requested.length ? requested : [
+  'gpt6',
+  ...['glm/', 'qwen/'].map(prefix => data.find(row => row.id.startsWith(prefix))?.id ?? prefix),
+];
 const stream = process.argv.includes('--stream');
 
 for (const model of models) {

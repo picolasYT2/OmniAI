@@ -9,12 +9,8 @@ services:
     envVars:
       - key: HOST
         value: 0.0.0.0
-      - key: VERTICE_API_KEY
-        generateValue: true
-      - key: DUCK_BASE_URL
-        sync: false
-      - key: DUCK_API_KEY
-        sync: false
+      - key: GPT_BASE_URL
+        value: https://chatgpt-proxy-chi-five.vercel.app/v1
       - key: GLM_BASE_URL
         sync: false
       - key: GLM_API_KEY
