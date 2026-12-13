@@ -10,11 +10,11 @@ Pasarela de chat compatible con OpenAI para DuckAPI, GLM y Qwen. Código de Pico
 | `glm/` | [glm-proxy](https://github.com/jubinjacob03/glm-proxy) | `http://127.0.0.1:3007/v1` | `AUTH_TOKEN` |
 | `qwen/` | [qwen-proxy](https://github.com/sfiorini/pi-stef/tree/main/packages/qwen-proxy) | `http://127.0.0.1:7790/v1` | `SF_QWEN_API_KEY` |
 
-El repositorio de Qwen marcó su proxy como retirado el 20 de octubre de 2026. Qwen quitó el acceso invitado que usaba ese proyecto. Dejá `QWEN_BASE_URL` vacía hasta disponer de un servicio compatible que funcione.
+El repositorio de Qwen marcó su proxy como retirado el 20 de octubre de 2026. En una prueba posterior, la web de Qwen abrió sin iniciar sesión y pidió confirmar la edad al enviar un mensaje. La disponibilidad de esa interfaz web no garantiza que el proxy pueda completar una solicitud. Configurá `QWEN_BASE_URL` cuando el endpoint del proxy supere una prueba de chat.
 
 Levantá DuckAPI y GLM con sus instrucciones originales. Elegí una clave local distinta para cada servicio y copiá la correspondiente a `DUCK_API_KEY`, `GLM_API_KEY` y `QWEN_API_KEY` en Vértice. Usá `DUCKAI_NEW_CHAT=1` para un DuckAPI compartido entre clientes, así cada solicitud arranca con un chat nuevo y toma el historial del cuerpo. Conservá el dashboard de DuckAPI en una red privada.
 
-Vértice descubre los modelos que publica cada proxy y antepone su prefijo. El filtro opcional `GLM_MODELS` empieza en `glm-4.7` en el ejemplo porque el catálogo de GLM puede incluir modelos reservados a sesiones autenticadas. Los proxies pueden anunciar modelos aunque una solicitud de chat falle. `/v1/providers` comprueba el catálogo y `npm run smoke` realiza un chat real de prueba por proveedor.
+Vértice descubre los modelos que publica cada proxy y antepone su prefijo. El filtro opcional `GLM_MODELS` incluye `glm-4.7` y `x-preview-l` en el ejemplo porque el catálogo de GLM puede incluir modelos reservados a sesiones autenticadas. Los proxies pueden anunciar modelos aunque una solicitud de chat falle. `/v1/providers` comprueba el catálogo y `npm run smoke` realiza un chat real de prueba por proveedor.
 
 ## Inicio local
 

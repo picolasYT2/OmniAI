@@ -20,7 +20,7 @@ services:
       - key: GLM_API_KEY
         sync: false
       - key: GLM_MODELS
-        value: glm-4.7
+        value: glm-4.7,x-preview-l
       - key: QWEN_BASE_URL
         sync: false
       - key: QWEN_API_KEY
