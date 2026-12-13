@@ -16,6 +16,8 @@ api_key = os.environ.get("DUCKAI_API_KEY", "").strip()
 if not api_key:
     raise RuntimeError("DUCKAI_API_KEY must be configured")
 
+# Upstream still defaults to the retired gpt-5.6-luna at startup.
+os.environ.setdefault("DUCKAI_MODEL", "gpt-6-luna")
 import main as upstream
 import duckai
 from duckai import note_live_models
@@ -56,6 +58,7 @@ CHAT_URLS = ("https://duck.ai/", "https://duckduckgo.com/?q=Duck.ai&ia=chat")
 catalog_hosts = ("duck.ai", "duckduckgo.com", "improving.duckduckgo.com")
 last_working = CHAT_URLS[0]
 retry_at = 0
+last_chat = {"status": "untested", "checked_at": None}
 
 
 async def open_chat(self):
@@ -67,7 +70,7 @@ async def open_chat(self):
     for url in sorted(CHAT_URLS, key=lambda item: item != last_working):
         page = await self.ctx.new_page()
         try:
-            response = await page.goto(url, wait_until="domcontentloaded", timeout=12000)
+            response = await page.goto(url, wait_until="domcontentloaded", timeout=18000)
             if not response or not response.ok:
                 log.warning("Chat navigation %s HTTP %s", url, response.status if response else 0)
                 if response and response.status in (401, 403, 429):
@@ -107,7 +110,7 @@ async def strict_stream(self, prompt, timeout=120, rewrite=None):
                 if event.get("message"):
                     if not seen and not await self.page.evaluate("() => window.__duckai.rewriteApplied"):
                         raise duckai.DuckAIError("model selection failed")
-                    seen = True
+                    seen = seen or bool(event["message"].strip())
                     yield event["message"]
         except duckai._RewriteRejected as exc:
             raise duckai.DuckAIError("ERR_CHALLENGE") from exc
@@ -115,6 +118,7 @@ async def strict_stream(self, prompt, timeout=120, rewrite=None):
             duckai._REWRITE_OK = True
         if not seen:
             raise duckai.DuckAIError("empty reply")
+        last_chat.update(status="ok", checked_at=int(time.time()))
 
 
 duckai._BrowserSession._open_warmed_page = open_chat
@@ -179,6 +183,8 @@ async def relay_http_error(request, exc):
         elif "ERR_CHALLENGE" in detail:
             code = "duck_access_restricted"
         logging.getLogger(__name__).warning("Duck.ai chat failed: %s", code)
+    if exc.status_code >= 500 or exc.status_code == 429:
+        last_chat.update(status=code if exc.status_code != 429 else "rate_limited", checked_at=int(time.time()))
     return JSONResponse({"error": {"code": code}}, status_code=exc.status_code)
 
 
@@ -192,6 +198,11 @@ async def app(scope, receive, send):
     if scope["type"] != "http":
         return
     endpoint = (scope["method"], scope["path"])
+    if endpoint in {("GET", "/"), ("HEAD", "/")}:
+        await JSONResponse({"service": "omniai-glass-duck", "last_chat": last_chat,
+                            "catalog": "live" if catalog_live and time.monotonic() < catalog_expiry else "cached"},
+                           headers={"Cache-Control": "no-store"})(scope, receive, send)
+        return
     if endpoint == ("GET", "/health"):
         await upstream.app(scope, receive, send)
         return
