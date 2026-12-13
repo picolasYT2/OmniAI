@@ -126,9 +126,10 @@ async function fetchCatalog(provider, timeout) {
     if (!Array.isArray(result?.data)) throw new Error('Respuesta de catálogo inválida.');
     const ids = new Set();
     for (const entry of result.data) {
-      if (typeof entry?.id === 'string' && entry.id && (!provider.allowedModels || provider.allowedModels.has(entry.id))) {
-        ids.add(entry.id);
-      }
+      if (typeof entry?.id !== 'string' || !entry.id) continue;
+      if (provider.allowedModels && !provider.allowedModels.has(entry.id)) continue;
+      if (provider.id === 'duck' && typeof entry.access === 'string' && entry.access !== 'free') continue;
+      ids.add(entry.id);
     }
     const models = [...ids].map(id => ({
       id: provider.id + '/' + id, object: 'model', created: 0, owned_by: provider.id,
