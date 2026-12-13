@@ -34,6 +34,8 @@ function readConfig(env) {
     providers.set(id, {
       id, enabled: true, url, key,
       allowedModels: id === 'gpt' ? new Set([GPT_MODEL]) : filter?.length ? new Set(filter) : null,
+      alias: id === 'qwen' && filter?.length === 1 && env.QWEN_ALIAS?.trim()
+        ? { id: env.QWEN_ALIAS.trim(), upstreamId: filter[0] } : null,
     });
   }
 
@@ -129,7 +131,7 @@ async function fetchCatalog(provider, timeout) {
       ids.add(entry.id);
     }
     const models = [...ids].map(id => ({
-      id: provider.id === 'gpt' ? GPT_ALIAS : provider.id + '/' + id,
+      id: provider.id === 'gpt' ? GPT_ALIAS : provider.id + '/' + (provider.alias?.id ?? id),
       object: 'model',
       created: 0,
       owned_by: provider.id === 'gpt' ? 'openai' : provider.id,
@@ -153,13 +155,14 @@ async function chat(req, res, config) {
   const isGpt = body.model === GPT_ALIAS;
   const providerId = isGpt ? 'gpt' : body.model.slice(0, separator);
   const provider = config.providers.get(providerId);
-  const model = isGpt ? GPT_MODEL : body.model.slice(separator + 1);
-  if (!provider || !model.trim() || (!isGpt && (separator < 1 || providerId === 'gpt'))) {
+  const requestedModel = isGpt ? GPT_MODEL : body.model.slice(separator + 1);
+  if (!provider || !requestedModel.trim() || (!isGpt && (separator < 1 || providerId === 'gpt'))) {
     throw new ApiError(400, 'invalid_model', 'Usá un ID de /v1/models.');
   }
   if (!provider.enabled) {
     throw new ApiError(503, 'provider_disabled', 'El proveedor ' + provider.id + ' todavía no está configurado.');
   }
+  const model = provider.alias?.id === requestedModel ? provider.alias.upstreamId : requestedModel;
   if (provider.allowedModels && !provider.allowedModels.has(model)) {
     throw new ApiError(404, 'model_not_found', 'Ese modelo no está habilitado.');
   }

@@ -8,9 +8,9 @@ Pasarela de chat compatible con OpenAI para GPT, Gemini y Qwen. Código de Picol
 | --- | --- | --- | --- |
 | `gpt6` | [ChatGPT Proxy](https://github.com/lordmacu/chatgpt-proxy) | `https://chatgpt-proxy-chi-five.vercel.app/v1` | Opcional (`GPT_API_KEY`) |
 | `gemini/` | [Gemini Web Proxy](https://github.com/Avasz/gemini-web-to-openai-proxy) | `http://127.0.0.1:8085/v1` | `GEMINI_API_KEY` |
-| `qwen/` | [OVHcloud AI Endpoints](https://docs.ovhcloud.com/en/guides/public-cloud/ai-machine-learning/ai-endpoints-getting-started) | `https://oai.endpoints.kepler.ai.cloud.ovh.net/v1` | Ninguna |
+| `qwen/` | [Free.ai](https://free.ai/api/) | `https://api.free.ai/v1` | Opcional (`QWEN_API_KEY`) |
 
-El catálogo muestra `gpt6` cuando el proxy anuncia `gpt-6`. Gemini se conecta en modo invitado y el catálogo oculta los modelos que el proxy declara inaccesibles. Qwen publica `qwen/qwen3.6-35b-a3b` mediante el acceso anónimo de OVHcloud, que admite dos solicitudes por minuto por IP y modelo. `/v1/providers` comprueba el catálogo y `npm run smoke` prueba el chat para cada modelo publicado.
+El catálogo muestra `gpt6` cuando el proxy anuncia `gpt-6`. Gemini se conecta en modo invitado y el catálogo oculta los modelos que el proxy declara inaccesibles. Qwen se publica como `qwen/qwen3`. El endpoint identifica el modelo servido en el campo `model` de la respuesta. `/v1/providers` comprueba el catálogo y `npm run smoke` prueba el chat para cada modelo publicado.
 
 ## Inicio local
 
