@@ -18,4 +18,4 @@ services:
       - key: QWEN_BASE_URL
         value: https://oai.endpoints.kepler.ai.cloud.ovh.net/v1
       - key: QWEN_MODELS
-        value: Qwen3.5-9B
+        value: qwen3.6-35b-a3b
