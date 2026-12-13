@@ -1,0 +1,263 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { createServer } from 'node:http';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+
+const MAX_REQUEST_BYTES = 1024 * 1024;
+const CATALOG_TTL_MS = 30_000;
+
+class ApiError extends Error {
+  constructor(status, code, message, headers) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.headers = headers;
+  }
+}
+
+function readConfig(env) {
+  if (!env.VERTICE_API_KEY?.trim()) throw new Error('Configurá VERTICE_API_KEY.');
+  const providers = new Map();
+  for (const id of ['duck', 'glm', 'qwen']) {
+    const prefix = id.toUpperCase();
+    const base = env[prefix + '_BASE_URL']?.trim();
+    const key = env[prefix + '_API_KEY']?.trim();
+    const filter = env[prefix + '_MODELS']?.split(',').map(value => value.trim()).filter(Boolean);
+    if (!base) {
+      providers.set(id, { id, enabled: false });
+      continue;
+    }
+    const url = new URL(base.endsWith('/') ? base : base + '/');
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+      throw new Error('URL inválida para ' + prefix + '_BASE_URL.');
+    }
+    providers.set(id, {
+      id, enabled: true, url, key,
+      allowedModels: filter?.length ? new Set(filter) : null,
+    });
+  }
+
+  function readInt(name, fallback, maximum) {
+    const value = Number(env[name] ?? fallback);
+    if (!Number.isSafeInteger(value) || value < 1 || value > maximum) {
+      throw new Error(name + ' debe ser un entero entre 1 y ' + maximum + '.');
+    }
+    return value;
+  }
+
+  return {
+    providers,
+    digest: digest(env.VERTICE_API_KEY.trim()),
+    host: env.HOST || '127.0.0.1',
+    port: readInt('PORT', 8787, 65535),
+    catalogTimeout: readInt('CATALOG_TIMEOUT_MS', 15000, 120000),
+    chatTimeout: readInt('CHAT_TIMEOUT_MS', 180000, 600000),
+  };
+}
+
+const digest = value => createHash('sha256').update(value).digest();
+
+function sendJson(res, status, value, headers) {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
+  res.end(JSON.stringify(value));
+}
+
+async function readRequest(req) {
+  if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? '')) {
+    throw new ApiError(415, 'unsupported_media_type', 'Enviá Content-Type: application/json.');
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > MAX_REQUEST_BYTES) {
+      req.resume();
+      throw new ApiError(413, 'request_too_large', 'El cuerpo supera 1 MiB.', { connection: 'close' });
+    }
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    throw new ApiError(400, 'invalid_json', 'El cuerpo debe contener JSON válido.');
+  }
+}
+
+async function callProvider(provider, path, signal, body) {
+  const headers = { accept: body?.stream ? 'text/event-stream' : 'application/json' };
+  if (provider.key) headers.authorization = 'Bearer ' + provider.key;
+  if (body) headers['content-type'] = 'application/json';
+  const response = await fetch(new URL(path, provider.url), {
+    method: body ? 'POST' : 'GET',
+    headers,
+    body: body ? JSON.stringify(body) : undefined,
+    redirect: 'error',
+    signal,
+  });
+  if (response.ok) return response;
+
+  await response.body?.cancel().catch(() => {});
+  const status = response.status;
+  const retryAfter = response.headers.get('retry-after');
+  const headersOut = retryAfter ? { 'retry-after': retryAfter } : undefined;
+  if (status === 429) {
+    throw new ApiError(429, 'provider_rate_limit', provider.id + ' alcanzó su límite de solicitudes.', headersOut);
+  }
+  if (body && [400, 404, 413, 422].includes(status)) {
+    throw new ApiError(status, 'provider_rejected_request', provider.id + ' rechazó la solicitud (HTTP ' + status + ').');
+  }
+  throw new ApiError(502, 'provider_error', provider.id + ' devolvió HTTP ' + status + '.');
+}
+
+async function loadCatalog(provider, timeout) {
+  if (!provider.enabled) return { state: 'disabled', models: [] };
+  if (provider.catalog?.expiresAt > Date.now()) return provider.catalog;
+  provider.pendingCatalog ??= fetchCatalog(provider, timeout).finally(() => {
+    provider.pendingCatalog = undefined;
+  });
+  return provider.pendingCatalog;
+}
+
+async function fetchCatalog(provider, timeout) {
+  const signal = AbortSignal.timeout(timeout);
+  try {
+    const response = await callProvider(provider, 'models', signal);
+    const result = await response.json();
+    if (!Array.isArray(result?.data)) throw new Error('Respuesta de catálogo inválida.');
+    const ids = new Set();
+    for (const entry of result.data) {
+      if (typeof entry?.id === 'string' && entry.id && (!provider.allowedModels || provider.allowedModels.has(entry.id))) {
+        ids.add(entry.id);
+      }
+    }
+    const models = [...ids].map(id => ({
+      id: provider.id + '/' + id, object: 'model', created: 0, owned_by: provider.id,
+    }));
+    const catalog = { state: models.length ? 'ok' : 'empty', models, expiresAt: Date.now() + CATALOG_TTL_MS };
+    provider.catalog = catalog;
+    return catalog;
+  } catch (error) {
+    return { state: 'unavailable', models: [], error: signal.aborted ? 'provider_timeout' : error.code ?? 'provider_error' };
+  }
+}
+
+async function chat(req, res, config) {
+  const body = await readRequest(req);
+  if (typeof body?.model !== 'string' || !Array.isArray(body.messages) || body.messages.length === 0 ||
+      body.messages.some(message => !message || typeof message.role !== 'string') ||
+      (body.stream !== undefined && typeof body.stream !== 'boolean')) {
+    throw new ApiError(400, 'invalid_request', 'Enviá model, messages y, opcionalmente, stream como booleano.');
+  }
+  const separator = body.model.indexOf('/');
+  const provider = config.providers.get(body.model.slice(0, separator));
+  const model = body.model.slice(separator + 1);
+  if (separator < 1 || !provider || !model.trim()) {
+    throw new ApiError(400, 'invalid_model', 'Usá un ID de /v1/models, con el formato proveedor/modelo.');
+  }
+  if (!provider.enabled) {
+    throw new ApiError(503, 'provider_disabled', 'El proveedor ' + provider.id + ' todavía no está configurado.');
+  }
+  if (provider.allowedModels && !provider.allowedModels.has(model)) {
+    throw new ApiError(404, 'model_not_found', 'Ese modelo no está habilitado.');
+  }
+  const timeout = AbortSignal.timeout(config.chatTimeout);
+  const client = new AbortController();
+  const abort = () => { if (!res.writableFinished) client.abort(); };
+  res.once('close', abort);
+  if (res.destroyed) client.abort();
+  try {
+    const response = await callProvider(provider, 'chat/completions', AbortSignal.any([timeout, client.signal]), {
+      ...body, model, stream: body.stream ?? false,
+    });
+    if (body.stream) {
+      if (!response.body || !/^text\/event-stream(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')) {
+        await response.body?.cancel();
+        throw new ApiError(502, 'invalid_provider_response', provider.id + ' no devolvió una secuencia SSE.');
+      }
+      res.writeHead(200, {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache, no-transform',
+        'x-accel-buffering': 'no',
+      });
+      await pipeline(Readable.fromWeb(response.body), res);
+      return;
+    }
+    const result = await response.json();
+    if (!Array.isArray(result?.choices) || !result.choices.some(choice => {
+      const message = choice?.message;
+      return message && (
+        (typeof message.content === 'string' && message.content.trim()) ||
+        (Array.isArray(message.content) && message.content.length) ||
+        (typeof message.refusal === 'string' && message.refusal.trim()) ||
+        (Array.isArray(message.tool_calls) && message.tool_calls.length) ||
+        message.function_call
+      );
+    })) {
+      throw new ApiError(502, 'empty_provider_response', provider.id + ' devolvió una respuesta vacía.');
+    }
+    sendJson(res, 200, result);
+  } catch (error) {
+    if (client.signal.aborted || res.destroyed) return;
+    if (timeout.aborted) throw new ApiError(504, 'provider_timeout', provider.id + ' superó el tiempo de espera.');
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(502, 'provider_error', 'Falló la conexión o la respuesta de ' + provider.id + '.');
+  } finally {
+    res.off('close', abort);
+  }
+}
+
+const config = readConfig(process.env);
+const server = createServer(async (req, res) => {
+  try {
+    const path = new URL(req.url, 'http://localhost').pathname;
+    if (req.method === 'GET' && (path === '/health' || path === '/')) {
+      sendJson(res, 200, { status: 'ok', service: 'Vértice API' });
+      return;
+    }
+    const key = /^Bearer ([^\s]+)$/i.exec(req.headers.authorization ?? '')?.[1];
+    if (!key || !timingSafeEqual(config.digest, digest(key))) {
+      throw new ApiError(401, 'invalid_api_key', 'Enviá tu clave de Vértice en Authorization: Bearer.', {
+        'www-authenticate': 'Bearer',
+      });
+    }
+    if (req.method === 'GET' && (path === '/v1/models' || path === '/v1/providers')) {
+      const providers = [...config.providers.values()];
+      const catalogs = await Promise.all(providers.map(provider => loadCatalog(provider, config.catalogTimeout)));
+      if (path === '/v1/providers') {
+        sendJson(res, 200, { providers: providers.map((provider, index) => ({
+          id: provider.id, status: catalogs[index].state, model_count: catalogs[index].models.length,
+          ...(catalogs[index].error ? { error: catalogs[index].error } : {}),
+        })) });
+        return;
+      }
+      if (catalogs.every(catalog => catalog.state === 'disabled' || catalog.state === 'unavailable')) {
+        throw new ApiError(503, 'catalog_unavailable', 'Ningún catálogo está disponible. Revisá /v1/providers.');
+      }
+      sendJson(res, 200, { object: 'list', data: catalogs.flatMap(catalog => catalog.models) });
+      return;
+    }
+    if (req.method === 'POST' && path === '/v1/chat/completions') {
+      await chat(req, res, config);
+      return;
+    }
+    throw new ApiError(404, 'not_found', 'Ruta inexistente.');
+  } catch (error) {
+    if (res.destroyed) return;
+    if (res.headersSent) {
+      res.destroy();
+      return;
+    }
+    const failure = error instanceof ApiError
+      ? error
+      : new ApiError(500, 'internal_error', 'Error interno de Vértice.');
+    sendJson(res, failure.status, { error: {
+      message: failure.message,
+      type: failure.status >= 500 ? 'server_error' : failure.status === 429 ? 'rate_limit_error' : 'invalid_request_error',
+      code: failure.code,
+    } }, failure.headers);
+  }
+});
+server.listen(config.port, config.host, () => {
+  console.log('Vértice API · http://' + config.host + ':' + config.port);
+});
+process.once('SIGTERM', () => server.close());

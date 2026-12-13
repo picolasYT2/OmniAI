@@ -1,9 +1,13 @@
 {
-  "name": "omni-ai-hub",
-  "version": "1.0.0",
+  "name": "vertice-api",
+  "version": "0.1.0",
   "private": true,
   "author": "Picolas",
+  "type": "module",
+  "engines": { "node": ">=22" },
   "scripts": {
-    "dev": "PORT=4173 python3 run.py"
+    "start": "node --env-file-if-exists=.env server.mjs",
+    "check": "node --check server.mjs && node --check smoke.mjs",
+    "smoke": "node --env-file-if-exists=.env smoke.mjs"
   }
 }

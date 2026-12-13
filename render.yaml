@@ -1,16 +1,27 @@
 services:
   - type: web
-    name: omni-ai-hub
-    runtime: docker
+    name: vertice-api
+    runtime: node
     plan: free
-    dockerfilePath: ./Dockerfile
-    healthCheckPath: /healthz
+    buildCommand: npm run check
+    startCommand: npm start
+    healthCheckPath: /health
     envVars:
-      - key: OMNI_ADMIN_KEY
+      - key: HOST
+        value: 0.0.0.0
+      - key: VERTICE_API_KEY
         generateValue: true
-      - key: DATABASE_URL
+      - key: DUCK_BASE_URL
         sync: false
-      - key: MAX_CONCURRENT
-        value: "2"
-      - key: REQUEST_TIMEOUT
-        value: "180"
+      - key: DUCK_API_KEY
+        sync: false
+      - key: GLM_BASE_URL
+        sync: false
+      - key: GLM_API_KEY
+        sync: false
+      - key: GLM_MODELS
+        value: glm-4.7
+      - key: QWEN_BASE_URL
+        sync: false
+      - key: QWEN_API_KEY
+        sync: false
