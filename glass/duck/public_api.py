@@ -6,7 +6,6 @@ import os
 import time
 from pathlib import Path
 from secrets import compare_digest
-from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 from starlette.datastructures import Headers
@@ -18,6 +17,7 @@ if not api_key:
     raise RuntimeError("DUCKAI_API_KEY must be configured")
 
 import main as upstream
+import duckai
 from duckai import note_live_models
 
 # The upstream chat route logs a snippet of the prompt at INFO.
@@ -39,6 +39,8 @@ note_live_models(last_catalog)
 
 
 async def get_session(model):
+    if model not in {m["id"] for m in last_catalog if m["access"] == "free"}:
+        raise HTTPException(status_code=403, detail="Unavailable model")
     # Free Render instances cannot retain an independent Chrome process per model.
     for previous in tuple(upstream._sessions):
         if previous != model:
@@ -49,17 +51,99 @@ async def get_session(model):
 upstream.get_session = get_session
 
 
-def public_catalog():
-    for host in ("duckduckgo.com", "improving.duckduckgo.com"):
-        request = Request(f"https://{host}/duckchat/v1/models", headers={"Accept": "application/json"})
+log = logging.getLogger(__name__)
+CHAT_URLS = ("https://duck.ai/", "https://duckduckgo.com/?q=Duck.ai&ia=chat")
+catalog_hosts = ("duck.ai", "duckduckgo.com", "improving.duckduckgo.com")
+last_working = CHAT_URLS[0]
+retry_at = 0
+
+
+async def open_chat(self):
+    # Retry only page navigation, never a submitted message.
+    global last_working, retry_at
+    if time.monotonic() < retry_at:
+        raise duckai.DuckAIError("Page.goto temporarily unavailable")
+    await self._ensure_ready()
+    for url in sorted(CHAT_URLS, key=lambda item: item != last_working):
+        page = await self.ctx.new_page()
         try:
-            with urlopen(request, timeout=6) as response:
-                data = json.loads(response.read(256_000))
-            if isinstance(data, dict) and data.get("models"):
-                return data["models"]
-        except (URLError, TimeoutError, ValueError):
-            continue
+            response = await page.goto(url, wait_until="domcontentloaded", timeout=12000)
+            if not response or not response.ok:
+                log.warning("Chat navigation %s HTTP %s", url, response.status if response else 0)
+                if response and response.status in (401, 403, 429):
+                    raise duckai.DuckAIError("ERR_CHALLENGE")
+                continue
+            self._page_opened_at = asyncio.get_running_loop().time()
+            await self._wait_warm(page)
+            if not await page.query_selector("textarea"):
+                log.warning("Chat composer unavailable on %s", url)
+                continue
+            last_working = url
+            self.page = page
+            self._last_prompt = None
+            return page
+        except duckai.DuckAIError:
+            raise
+        except Exception as exc:
+            log.warning("Chat navigation %s failed (%s)", url, type(exc).__name__)
+        finally:
+            if self.page is not page:
+                await page.close()
+    retry_at = time.monotonic() + 15
+    raise duckai.DuckAIError("Page.goto failed on both chat pages")
+
+
+async def strict_stream(self, prompt, timeout=120, rewrite=None):
+    # The pinned upstream retries rejected rewrites using the default model.
+    # Fail closed instead and verify the model was set before returning text.
+    async with self._lock:
+        if not rewrite or rewrite.get("model") != self.model:
+            raise duckai.DuckAIError("missing model selection")
+        seen = False
+        try:
+            async for event in self._iter_events(prompt, timeout, rewrite):
+                if event.get("model") and event["model"] != self.model:
+                    raise duckai.DuckAIError("model mismatch")
+                if event.get("message"):
+                    if not seen and not await self.page.evaluate("() => window.__duckai.rewriteApplied"):
+                        raise duckai.DuckAIError("model selection failed")
+                    seen = True
+                    yield event["message"]
+        except duckai._RewriteRejected as exc:
+            raise duckai.DuckAIError("ERR_CHALLENGE") from exc
+        finally:
+            duckai._REWRITE_OK = True
+        if not seen:
+            raise duckai.DuckAIError("empty reply")
+
+
+duckai._BrowserSession._open_warmed_page = open_chat
+duckai._BrowserSession.send_stream_ui = strict_stream
+
+
+def fetch_catalog(host):
+    request = Request(f"https://{host}/duckchat/v1/models", headers={"Accept": "application/json"})
+    try:
+        with urlopen(request, timeout=5) as response:
+            data = json.loads(response.read(256_000))
+        if isinstance(data, dict) and isinstance(data.get("models"), list):
+            return data["models"]
+    except (OSError, ValueError) as exc:
+        log.warning("Catalog %s failed (%s)", host, type(getattr(exc, "reason", exc)).__name__)
     return []
+
+
+async def public_catalog():
+    tasks = [asyncio.create_task(asyncio.to_thread(fetch_catalog, h)) for h in catalog_hosts]
+    try:
+        for result in asyncio.as_completed(tasks):
+            models = await result
+            if models:
+                return models
+        return []
+    finally:
+        for task in tasks:
+            task.cancel()
 
 
 async def current_catalog():
@@ -67,7 +151,7 @@ async def current_catalog():
     async with catalog_lock:
         if time.monotonic() < catalog_expiry:
             return last_catalog, catalog_live
-        catalog = await upstream.get_catalog() or await asyncio.to_thread(public_catalog)
+        catalog = await public_catalog()
         data = []
         for model in catalog:
             if not isinstance(model, dict) or not isinstance(model.get("id"), str):
