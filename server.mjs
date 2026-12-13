@@ -18,7 +18,7 @@ class ApiError extends Error {
 
 function readConfig(env) {
   const providers = new Map();
-  for (const id of ['gpt', 'glm', 'qwen']) {
+  for (const id of ['gpt', 'gemini', 'qwen']) {
     const prefix = id.toUpperCase();
     const base = env[prefix + '_BASE_URL']?.trim();
     const key = env[prefix + '_API_KEY']?.trim();
@@ -125,6 +125,7 @@ async function fetchCatalog(provider, timeout) {
     for (const entry of result.data) {
       if (typeof entry?.id !== 'string' || !entry.id) continue;
       if (provider.allowedModels && !provider.allowedModels.has(entry.id)) continue;
+      if (provider.id === 'gemini' && entry.gemini?.is_available === false) continue;
       ids.add(entry.id);
     }
     const models = [...ids].map(id => ({

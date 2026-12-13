@@ -13,10 +13,8 @@ async function call(path, options = {}) {
 
 const { data } = await (await call('/v1/models')).json();
 const requested = process.argv.slice(2).filter(value => value !== '--stream');
-const models = requested.length ? requested : [
-  'gpt6',
-  ...['glm/', 'qwen/'].map(prefix => data.find(row => row.id.startsWith(prefix))?.id ?? prefix),
-];
+const models = requested.length ? requested : data.map(row => row.id);
+if (!models.length) throw new Error('El catálogo está vacío.');
 const stream = process.argv.includes('--stream');
 
 for (const model of models) {

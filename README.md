@@ -1,18 +1,16 @@
 # Vértice API
 
-Pasarela de chat compatible con OpenAI para GPT, GLM y Qwen. Código de Picolas. Requiere Node.js 22 o posterior.
+Pasarela de chat compatible con OpenAI para GPT, Gemini y Qwen. Código de Picolas. Requiere Node.js 22 o posterior.
 
 ## Proveedores
 
 | ID o prefijo | Proxy | URL de ejemplo | Variable de clave interna |
 | --- | --- | --- | --- |
 | `gpt6` | [ChatGPT Proxy](https://github.com/lordmacu/chatgpt-proxy) | `https://chatgpt-proxy-chi-five.vercel.app/v1` | Opcional (`GPT_API_KEY`) |
-| `glm/` | [glm-proxy](https://github.com/jubinjacob03/glm-proxy) | `http://127.0.0.1:3007/v1` | `GLM_API_KEY` |
-| `qwen/` | [qwen-proxy](https://github.com/sfiorini/pi-stef/tree/main/packages/qwen-proxy) | `http://127.0.0.1:7790/v1` | `QWEN_API_KEY` |
+| `gemini/` | [Gemini Web Proxy](https://github.com/Avasz/gemini-web-to-openai-proxy) | `http://127.0.0.1:8085/v1` | `GEMINI_API_KEY` |
+| `qwen/` | [OVHcloud AI Endpoints](https://docs.ovhcloud.com/en/guides/public-cloud/ai-machine-learning/ai-endpoints-getting-started) | `https://oai.endpoints.kepler.ai.cloud.ovh.net/v1` | Ninguna |
 
-El repositorio de Qwen marcó su proxy como retirado el 20 de octubre de 2026. En una prueba posterior, la web de Qwen abrió sin iniciar sesión y pidió confirmar la edad al enviar un mensaje. La disponibilidad de esa interfaz web no garantiza que el proxy pueda completar una solicitud. Configurá `QWEN_BASE_URL` cuando el endpoint del proxy supere una prueba de chat.
-
-El catálogo muestra `gpt6` cuando el proxy anuncia `gpt-6`. El chat reenvía ese ID al proxy. Vértice antepone el prefijo del proveedor a los modelos de GLM y Qwen. El filtro opcional `GLM_MODELS` incluye `glm-4.7` y `x-preview-l` en el ejemplo porque el catálogo de GLM puede incluir modelos reservados a sesiones autenticadas. Los proxies pueden anunciar modelos aunque una solicitud de chat falle. `/v1/providers` comprueba el catálogo y `npm run smoke` realiza un chat real de prueba por proveedor.
+El catálogo muestra `gpt6` cuando el proxy anuncia `gpt-6`. Gemini se conecta en modo invitado y el catálogo oculta los modelos que el proxy declara inaccesibles. Qwen publica `qwen/Qwen3.5-9B` mediante el acceso anónimo de OVHcloud, que admite dos solicitudes por minuto por IP y modelo. `/v1/providers` comprueba el catálogo y `npm run smoke` prueba el chat para cada modelo publicado.
 
 ## Inicio local
 

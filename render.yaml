@@ -11,13 +11,11 @@ services:
         value: 0.0.0.0
       - key: GPT_BASE_URL
         value: https://chatgpt-proxy-chi-five.vercel.app/v1
-      - key: GLM_BASE_URL
+      - key: GEMINI_BASE_URL
         sync: false
-      - key: GLM_API_KEY
+      - key: GEMINI_API_KEY
         sync: false
-      - key: GLM_MODELS
-        value: glm-4.7,x-preview-l
       - key: QWEN_BASE_URL
-        sync: false
-      - key: QWEN_API_KEY
-        sync: false
+        value: https://oai.endpoints.kepler.ai.cloud.ovh.net/v1
+      - key: QWEN_MODELS
+        value: Qwen3.5-9B
