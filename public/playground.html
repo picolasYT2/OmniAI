@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101111">
+  <meta name="description" content="Conversá con GPT, Gemini y Qwen en Vértice.">
+  <title>Playground · Vértice</title>
+  <link rel="stylesheet" href="/playground.css">
+  <script src="/playground.mjs" type="module"></script>
+</head>
+<body>
+  <button class="scrim" id="scrim" type="button" aria-label="Cerrar conversaciones" hidden></button>
+  <aside class="sidebar" id="sidebar" aria-label="Conversaciones">
+    <div class="brand"><span class="logo" aria-hidden="true"></span><span>Vértice<span class="brand-dot">.</span></span></div>
+    <button class="new-chat" id="new-chat" type="button"><span class="plus" aria-hidden="true">+</span> Nuevo chat <kbd aria-hidden="true">N</kbd></button>
+    <label class="search"><span class="glass-icon" aria-hidden="true"></span><input id="search" type="search" aria-label="Buscar chats" placeholder="Buscar chats"></label>
+    <div class="history-section">
+      <h2>Conversaciones</h2>
+      <div id="history" class="history"></div>
+    </div>
+    <div class="side-footer">
+      <a href="/v1/models" target="_blank" rel="noopener"><span class="api-icon" aria-hidden="true">‹/›</span> Catálogo de la API <span aria-hidden="true">↗</span></a>
+    </div>
+  </aside>
+
+  <main class="workspace">
+    <header class="topbar">
+      <button class="icon-button menu-button" id="menu" type="button" aria-label="Abrir conversaciones" aria-controls="sidebar" aria-expanded="false"><span class="menu-icon" aria-hidden="true"></span></button>
+      <div class="location"><span>Playground</span><span class="location-divider" aria-hidden="true">/</span><span id="chat-title">Nuevo chat</span></div>
+      <div class="model-control">
+        <span class="model-light" aria-hidden="true"></span>
+        <select id="model" aria-label="Modelo de IA" disabled><option>Cargando modelos…</option></select>
+        <span class="chevron" aria-hidden="true"></span>
+      </div>
+    </header>
+
+    <div id="viewport" class="viewport">
+      <section id="welcome" class="welcome" aria-labelledby="welcome-title">
+        <div class="emblem" aria-hidden="true"><span class="logo"></span></div>
+        <h1 id="welcome-title">Probá tus modelos<span>.</span></h1>
+        <p>Elegí un modelo y empezá a conversar.</p>
+        <div class="suggestions">
+          <button type="button" data-prompt="Explicame cómo funciona la inteligencia artificial con un ejemplo sencillo."><span class="prompt-icon" aria-hidden="true">◎</span><span>Explicar un tema<small>Con un ejemplo sencillo</small></span><span class="prompt-arrow" aria-hidden="true">↗</span></button>
+          <button type="button" data-prompt="Dame tres ideas de proyectos web que pueda crear en un fin de semana."><span class="prompt-icon" aria-hidden="true">✦</span><span>Generar ideas<small>Para mi próximo proyecto</small></span><span class="prompt-arrow" aria-hidden="true">↗</span></button>
+          <button type="button" data-prompt="Dame un ejemplo simple de una API en Node.js y explicame cómo probarla."><span class="prompt-icon code-icon" aria-hidden="true">‹/›</span><span>Escribir código<small>Empezá con una API</small></span><span class="prompt-arrow" aria-hidden="true">↗</span></button>
+        </div>
+      </section>
+      <section class="messages" id="messages" aria-label="Mensajes del chat" hidden></section>
+    </div>
+
+    <span id="announcement" class="sr-only" aria-live="polite"></span>
+    <div class="composer-zone">
+      <div id="feedback" class="feedback" hidden><p id="notice" role="status"></p><button id="retry" type="button">Reintentar</button></div>
+      <form id="composer" class="composer">
+        <textarea id="input" aria-label="Mensaje" placeholder="Escribí tu mensaje…" rows="1" maxlength="24000"></textarea>
+        <button class="send" id="send" type="submit" aria-label="Enviar mensaje" disabled><span aria-hidden="true">↑</span></button>
+        <button class="send stop" id="stop" type="button" aria-label="Detener respuesta" hidden><span aria-hidden="true"></span></button>
+      </form>
+      <div class="composer-meta">
+        <span id="catalog-status" role="status">Conectando con Vértice…</span>
+        <span class="keyboard-hint"><kbd>Enter</kbd> para enviar</span>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

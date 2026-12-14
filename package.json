@@ -7,7 +7,7 @@
   "engines": { "node": ">=22" },
   "scripts": {
     "start": "node --env-file-if-exists=.env server.mjs",
-    "check": "node --check server.mjs && node --check smoke.mjs",
+    "check": "node --check server.mjs && node --check smoke.mjs && node --check public/playground.mjs",
     "smoke": "node --env-file-if-exists=.env smoke.mjs"
   }
 }

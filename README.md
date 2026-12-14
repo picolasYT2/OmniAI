@@ -21,6 +21,8 @@ npm start
 
 La API de Vértice es pública. Los clientes usan `http://127.0.0.1:8787/v1` y pueden omitir `Authorization`. Si un SDK exige configurar una clave, podés usar un texto cualquiera. Las claves de los proxies, cuando hacen falta, quedan en el servidor.
 
+En el navegador, visitá `http://127.0.0.1:8787/playground` para elegir un modelo y chatear. El historial de conversaciones se guarda en ese navegador.
+
 | Método | Ruta | Función |
 | --- | --- | --- |
 | GET | `/health` | Salud del proceso, sin autenticación |

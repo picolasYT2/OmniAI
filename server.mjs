@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -6,6 +7,13 @@ const MAX_REQUEST_BYTES = 1024 * 1024;
 const CATALOG_TTL_MS = 30_000;
 const GPT_ALIAS = 'gpt6';
 const GPT_MODEL = 'gpt-6';
+const playgroundAssets = new Map(await Promise.all([
+  ['/playground', 'playground.html', 'text/html'],
+  ['/playground.css', 'playground.css', 'text/css'],
+  ['/playground.mjs', 'playground.mjs', 'text/javascript'],
+].map(async ([route, file, type]) => [
+  route, { content: await readFile(new URL('./public/' + file, import.meta.url)), type },
+])));
 
 class ApiError extends Error {
   constructor(status, code, message, headers) {
@@ -216,6 +224,20 @@ const config = readConfig(process.env);
 const server = createServer(async (req, res) => {
   try {
     const path = new URL(req.url, 'http://localhost').pathname;
+    const assetPath = path === '/' && req.headers.accept?.includes('text/html') ? '/playground' : path;
+    const asset = playgroundAssets.get(assetPath === '/playground/' ? '/playground' : assetPath);
+    if (path === '/') res.setHeader('vary', 'Accept');
+    if ((req.method === 'GET' || req.method === 'HEAD') && asset) {
+      res.writeHead(200, {
+        'content-type': asset.type + '; charset=utf-8',
+        'content-length': asset.content.length,
+        'cache-control': 'no-cache',
+        'content-security-policy': "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+        'x-content-type-options': 'nosniff',
+      });
+      res.end(req.method === 'HEAD' ? undefined : asset.content);
+      return;
+    }
     res.setHeader('access-control-allow-origin', '*');
     res.setHeader('access-control-expose-headers', 'Retry-After');
     if (req.method === 'OPTIONS' && ['/v1/models', '/v1/providers', '/v1/chat/completions'].includes(path)) {
