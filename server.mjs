@@ -205,6 +205,14 @@ async function chat(req, res, config) {
     throw new ApiError(400, 'image_model_unsupported', 'Seleccioná Gemini para enviar una imagen.');
   }
   const vision = imageInput && config.geminiVision.key ? config.geminiVision : undefined;
+  // The guest relay can start SSE with HTTP 200 before rejecting an upload.
+  // Check its HTTP response before committing the client stream headers.
+  const upstreamStream = Boolean(body.stream && (!imageInput || vision));
+  const sseHeaders = {
+    'content-type': 'text/event-stream; charset=utf-8',
+    'cache-control': 'no-cache, no-transform',
+    'x-accel-buffering': 'no',
+  };
   const timeout = AbortSignal.timeout(config.chatTimeout);
   const client = new AbortController();
   const abort = () => { if (!res.writableFinished) client.abort(); };
@@ -212,18 +220,14 @@ async function chat(req, res, config) {
   if (res.destroyed) client.abort();
   try {
     const response = await callProvider(vision ?? provider, 'chat/completions', AbortSignal.any([timeout, client.signal]), {
-      ...body, model: vision?.model ?? model, stream: body.stream ?? false,
+      ...body, model: vision?.model ?? model, stream: upstreamStream,
     });
-    if (body.stream) {
+    if (upstreamStream) {
       if (!response.body || !/^text\/event-stream(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')) {
         await response.body?.cancel();
         throw new ApiError(502, 'invalid_provider_response', provider.id + ' no devolvió una secuencia SSE.');
       }
-      res.writeHead(200, {
-        'content-type': 'text/event-stream; charset=utf-8',
-        'cache-control': 'no-cache, no-transform',
-        'x-accel-buffering': 'no',
-      });
+      res.writeHead(200, sseHeaders);
       await pipeline(Readable.fromWeb(response.body), res);
       return;
     }
@@ -239,6 +243,16 @@ async function chat(req, res, config) {
       );
     })) {
       throw new ApiError(502, 'empty_provider_response', provider.id + ' devolvió una respuesta vacía.');
+    }
+    if (body.stream) {
+      const { id, created, model, choices } = result;
+      const chunks = choices.map(({ message, index, finish_reason }) => ({
+        index, delta: message, finish_reason,
+      }));
+      res.writeHead(200, sseHeaders);
+      res.end('data: ' + JSON.stringify({ id, object: 'chat.completion.chunk', created, model, choices: chunks }) +
+        '\n\ndata: [DONE]\n\n');
+      return;
     }
     sendJson(res, 200, result);
   } catch (error) {
