@@ -23,6 +23,14 @@ La API de Vértice es pública. Los clientes usan `http://127.0.0.1:8787/v1` y p
 
 En el navegador, visitá `http://127.0.0.1:8787/` y elegí **Abrir chat** para entrar al playground. También está disponible directamente en `/playground`. El historial de conversaciones se guarda en ese navegador.
 
+## Work
+
+El selector **Chat / Work** abre un espacio de tareas. Work usa [Pi Agent Core](https://github.com/badlogic/pi-mono/tree/main/packages/agent) para ejecutar herramientas de lectura, creación y edición en un espacio privado. Se pueden adjuntar archivos UTF-8 y descargar los resultados por separado o como ZIP. El acceso queda guardado en el navegador.
+
+El servidor toma la tarea después de responder HTTP 202 y continúa aunque se cierre la pestaña. SQLite guarda los archivos después de cada cambio. Render Free usa un disco temporal que puede perderse al suspender, reiniciar o redeplegar la instancia. Si instalás Vértice en un servidor con almacenamiento persistente, configurá `WORK_DB_PATH` dentro de ese volumen. Cada tarea individual dura hasta seis minutos y se puede continuar con los archivos guardados.
+
+Las herramientas de Work solo operan sobre los archivos del espacio. Al leer un adjunto, el agente comparte su contenido con el proveedor del modelo seleccionado para resolver la tarea.
+
 | Método | Ruta | Función |
 | --- | --- | --- |
 | GET | `/health` | Salud del proceso, sin autenticación |

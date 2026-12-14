@@ -7,7 +7,9 @@
   <meta name="description" content="Conversá con GPT, Gemini y Qwen en Vértice.">
   <title>Playground · Vértice</title>
   <link rel="stylesheet" href="/playground.css">
+  <link rel="stylesheet" href="/work.css">
   <script src="/playground.mjs" type="module"></script>
+  <script src="/work.mjs" type="module"></script>
 </head>
 <body>
   <button class="scrim" id="scrim" type="button" aria-label="Cerrar conversaciones" hidden></button>
@@ -28,7 +30,13 @@
   <main class="workspace">
     <header class="topbar">
       <button class="icon-button menu-button" id="menu" type="button" aria-label="Abrir conversaciones" aria-controls="sidebar" aria-expanded="false"><span class="menu-icon" aria-hidden="true"></span></button>
-      <div class="location"><span id="chat-title">Nuevo chat</span></div>
+      <div class="location">
+        <span id="chat-title" class="sr-only">Nuevo chat</span>
+        <div class="mode-control" aria-label="Modo de Vértice">
+          <button type="button" id="mode-chat" aria-pressed="true">Chat</button>
+          <button type="button" id="mode-work" aria-pressed="false">Work</button>
+        </div>
+      </div>
       <div class="model-control">
         <details class="model-picker" id="model-picker">
           <summary id="model-trigger" aria-label="Elegir modelo" aria-disabled="true">
@@ -51,7 +59,7 @@
     </div>
 
     <span id="announcement" class="sr-only" aria-live="polite"></span>
-    <div class="composer-zone">
+    <div class="composer-zone" id="chat-composer-zone">
         <div class="suggestions">
           <button type="button" data-prompt="Explicame cómo funciona la inteligencia artificial con un ejemplo sencillo."><span class="prompt-icon" aria-hidden="true">◎</span><span>Explicar un tema</span></button>
           <button type="button" data-prompt="Dame tres ideas de proyectos web que pueda crear en un fin de semana."><span class="prompt-icon" aria-hidden="true">✦</span><span>Generar ideas</span></button>
@@ -68,6 +76,41 @@
         <span class="keyboard-hint"><kbd>Enter</kbd> para enviar</span>
       </div>
     </div>
+    <section id="work-view" class="work-view" aria-labelledby="work-heading" hidden>
+      <div class="work-inner">
+        <div class="work-heading">
+          <div><h1 id="work-heading">Work<span>.</span></h1><p>Creá y editá archivos con una tarea que sigue en el servidor.</p></div>
+          <button class="work-button" id="work-new" type="button">+ Nuevo espacio</button>
+        </div>
+        <div class="work-layout">
+          <aside class="work-spaces"><h2>Espacios</h2><div id="work-spaces"></div></aside>
+          <div class="work-main">
+            <section id="work-task" class="work-card" hidden>
+              <div class="work-task-heading"><h2 id="work-title"></h2><span id="work-status" class="work-status" aria-live="polite"></span></div>
+              <p id="work-prompt" class="work-prompt"></p>
+              <ol id="work-events" class="work-events" aria-label="Actividad"></ol>
+              <div id="work-answer" class="work-answer message-body" hidden></div>
+              <div id="work-artifacts" class="work-artifacts" hidden>
+                <div class="work-task-heading"><h3>Archivos</h3><button class="work-button" id="work-zip" type="button">Descargar ZIP</button></div>
+                <ul id="work-files"></ul>
+              </div>
+            </section>
+            <form id="work-form" class="work-card work-form">
+              <label for="work-input" id="work-input-label">¿Qué necesitás que haga?</label>
+              <textarea id="work-input" rows="4" maxlength="12000" placeholder="Creá una página web con HTML, CSS y JavaScript…"></textarea>
+              <div class="work-form-actions">
+                <label class="work-button work-attach">Adjuntar archivos
+                  <input id="work-uploads" class="sr-only" type="file" multiple>
+                </label>
+                <button class="work-primary" type="submit" id="work-submit">Iniciar tarea <span aria-hidden="true">↗</span></button>
+              </div>
+              <p id="work-selected" class="work-subtle" hidden></p>
+              <p id="work-error" role="alert" class="work-error" hidden></p>
+            </form>
+          </div>
+        </div>
+      </div>
+    </section>
   </main>
 </body>
 </html>

@@ -1,3 +1,4 @@
+import { createWorkService, WorkError } from './work/service.mjs';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
@@ -16,6 +17,8 @@ const playgroundAssets = new Map(await Promise.all([
   ['/playground', 'playground.html', 'text/html'],
   ['/playground.css', 'playground.css', 'text/css'],
   ['/playground.mjs', 'playground.mjs', 'text/javascript'],
+  ['/work.mjs', 'work.mjs', 'text/javascript'],
+  ['/work.css', 'work.css', 'text/css'],
   ['/chat-format.mjs', 'chat-format.mjs', 'text/javascript'],
   ['/markdown-it.mjs', 'markdown-it.mjs', 'text/javascript'],
   ['/model-openai.svg', 'model-openai.svg', 'image/svg+xml'],
@@ -162,18 +165,12 @@ async function fetchCatalog(provider, timeout) {
   }
 }
 
-async function chat(req, res, config) {
-  const body = await readRequest(req);
-  if (typeof body?.model !== 'string' || !Array.isArray(body.messages) || body.messages.length === 0 ||
-      body.messages.some(message => !message || typeof message.role !== 'string') ||
-      (body.stream !== undefined && typeof body.stream !== 'boolean')) {
-    throw new ApiError(400, 'invalid_request', 'Enviá model, messages y, opcionalmente, stream como booleano.');
-  }
-  const separator = body.model.indexOf('/');
-  const isGpt = body.model === GPT_ALIAS;
-  const providerId = isGpt ? 'gpt' : body.model.slice(0, separator);
+function resolveModel(config, modelId) {
+  const separator = modelId.indexOf('/');
+  const isGpt = modelId === GPT_ALIAS;
+  const providerId = isGpt ? 'gpt' : modelId.slice(0, separator);
   const provider = config.providers.get(providerId);
-  const requestedModel = isGpt ? GPT_MODEL : body.model.slice(separator + 1);
+  const requestedModel = isGpt ? GPT_MODEL : modelId.slice(separator + 1);
   if (!provider || !requestedModel.trim() || (!isGpt && (separator < 1 || providerId === 'gpt'))) {
     throw new ApiError(400, 'invalid_model', 'Usá un ID de /v1/models.');
   }
@@ -184,6 +181,17 @@ async function chat(req, res, config) {
   if (provider.allowedModels && !provider.allowedModels.has(model)) {
     throw new ApiError(404, 'model_not_found', 'Ese modelo no está habilitado.');
   }
+  return { provider, model };
+}
+
+async function chat(req, res, config) {
+  const body = await readRequest(req);
+  if (typeof body?.model !== 'string' || !Array.isArray(body.messages) || body.messages.length === 0 ||
+      body.messages.some(message => !message || typeof message.role !== 'string') ||
+      (body.stream !== undefined && typeof body.stream !== 'boolean')) {
+    throw new ApiError(400, 'invalid_request', 'Enviá model, messages y, opcionalmente, stream como booleano.');
+  }
+  const { provider, model } = resolveModel(config, body.model);
   const timeout = AbortSignal.timeout(config.chatTimeout);
   const client = new AbortController();
   const abort = () => { if (!res.writableFinished) client.abort(); };
@@ -231,9 +239,36 @@ async function chat(req, res, config) {
 }
 
 const config = readConfig(process.env);
+const work = createWorkService({
+  dbPath: process.env.WORK_DB_PATH || './data/work.sqlite',
+  hasModel(id) {
+    try { resolveModel(config, id); return true; } catch { return false; }
+  },
+  async complete(id, messages, signal) {
+    const { provider, model } = resolveModel(config, id);
+    try {
+      const timeout = AbortSignal.timeout(80_000);
+      const response = await callProvider(provider, 'chat/completions', AbortSignal.any([signal, timeout]), {
+        model, messages, stream: false,
+      });
+      const data = await response.json();
+      const text = data.choices?.[0]?.message?.content;
+      if (typeof text === 'string' && text.trim()) return text;
+      throw new WorkError(502, 'work_model_empty', 'El modelo devolvió una respuesta vacía.');
+    } catch (error) {
+      if (error instanceof ApiError) throw new WorkError(error.status, error.code, error.message);
+      throw error;
+    }
+  },
+});
 const server = createServer(async (req, res) => {
   try {
-    const path = new URL(req.url, 'http://localhost').pathname;
+    const url = new URL(req.url, 'http://localhost');
+    const path = url.pathname;
+    if (path === '/v1/work' || path.startsWith('/v1/work/')) {
+      await work.route(req, res, url, readRequest, sendJson);
+      return;
+    }
     const assetPath = path === '/' && req.headers.accept?.includes('text/html') ? '/home' : path;
     const asset = playgroundAssets.get(assetPath === '/playground/' ? '/playground' : assetPath);
     if (path === '/') res.setHeader('vary', 'Accept');
@@ -289,7 +324,7 @@ const server = createServer(async (req, res) => {
       res.destroy();
       return;
     }
-    const failure = error instanceof ApiError
+    const failure = error instanceof ApiError || error instanceof WorkError
       ? error
       : new ApiError(500, 'internal_error', 'Error interno de Vértice.');
     sendJson(res, failure.status, { error: {
@@ -302,4 +337,4 @@ const server = createServer(async (req, res) => {
 server.listen(config.port, config.host, () => {
   console.log('Vértice API · http://' + config.host + ':' + config.port);
 });
-process.once('SIGTERM', () => server.close());
+process.once('SIGTERM', () => { work.stop(); server.close(); });
