@@ -1,8 +1,11 @@
+import { parseAnswer, renderMarkdown } from './chat-format.mjs';
+
 const byId = id => document.getElementById(id);
 const ui = Object.fromEntries([
   'sidebar', 'scrim', 'menu', 'new-chat', 'search', 'history', 'chat-title', 'model',
   'viewport', 'welcome', 'messages', 'feedback', 'notice', 'retry', 'composer',
   'input', 'send', 'stop', 'catalog-status', 'announcement', 'refresh-models',
+  'model-picker', 'model-trigger', 'model-logo', 'model-label', 'model-menu',
 ].map(id => [id, byId(id)]));
 
 const storageKey = 'vertice-playground-chats-v1';
@@ -84,39 +87,63 @@ function renderHistory() {
   }
 }
 
-function renderText(body, text) {
-  const fragment = document.createDocumentFragment();
-  // Build nodes from text only so model-generated HTML is never executed.
-  const blocks = /(?:^|\n)```[^\n]*\n([\s\S]*?)(?:\n```(?=\n|$)|$)/g;
-  let offset = 0;
-  for (const match of text.matchAll(blocks)) {
-    fragment.append(document.createTextNode(text.slice(offset, match.index)));
-    const pre = element('pre');
-    pre.append(element('code', '', match[1]));
-    fragment.append(pre);
-    offset = match.index + match[0].length;
-    if (text[offset] === '\n') offset++;
-  }
-  fragment.append(document.createTextNode(text.slice(offset)));
-  body.replaceChildren(fragment);
+const logoFiles = new Map([
+  ['gpt6', 'openai'],
+  ['gemini/gemini-auto', 'gemini'],
+  ['qwen/qwen3', 'qwen'],
+]);
+
+function setModelLogo(image, id) {
+  const file = logoFiles.get(id);
+  image.hidden = !file;
+  image.className = 'ai-logo' + (file === 'openai' ? ' openai' : '');
+  if (file) image.src = '/model-' + file + '.svg';
+}
+
+function draftPrompt(text) {
+  ui.input.value = text.slice(0, ui.input.maxLength);
+  resizeInput();
+  updateControls();
+  ui.input.focus();
 }
 
 function updateMessage(node, message, live) {
   const body = node.querySelector('.message-body');
   node.dataset.streaming = String(live);
-  body.classList.toggle('has-text', Boolean(message.content));
-  if (live && !message.content) {
-    const typing = element('span', 'typing');
-    typing.setAttribute('aria-label', 'Esperando respuesta');
-    typing.append(element('i'), element('i'), element('i'));
-    body.replaceChildren(typing);
-  } else if (live) {
+  if (message.role === 'user') {
     body.textContent = message.content;
-  } else {
-    renderText(body, message.content);
+    return;
   }
-  const copyButton = node.querySelector('.copy-button');
-  if (copyButton) copyButton.hidden = live || !message.content;
+  const { text, groups } = parseAnswer(message.content, live);
+  body.classList.toggle('has-text', Boolean(text));
+  if (live && !text) {
+    if (!body.querySelector('.typing')) {
+      const typing = element('span', 'typing');
+      typing.setAttribute('aria-label', 'Esperando respuesta');
+      typing.append(element('i'), element('i'), element('i'));
+      body.replaceChildren(typing);
+    }
+  } else {
+    // markdown-it renders Markdown with raw HTML disabled.
+    body.innerHTML = renderMarkdown(text);
+  }
+
+  const options = node.querySelector('.message-options');
+  options.replaceChildren();
+  if (!live) {
+    for (const group of groups) {
+      const row = element('div', 'answer-options');
+      if (group.title) row.append(element('p', '', group.title));
+      for (const choice of group.choices) {
+        const button = element('button', '', choice.label);
+        button.type = 'button';
+        button.addEventListener('click', () => draftPrompt(choice.query));
+        row.append(button);
+      }
+      options.append(row);
+    }
+  }
+  node.querySelector('.copy-button').hidden = live || !text;
 }
 
 function messageRow(message, live) {
@@ -124,18 +151,21 @@ function messageRow(message, live) {
   node.setAttribute('aria-label', message.role === 'user' ? 'Tu mensaje' : modelName(message.model));
   if (message.role === 'assistant') {
     const heading = element('div', 'message-header');
-    const logo = element('span', 'logo');
-    logo.setAttribute('aria-hidden', 'true');
+    const logo = element('img', 'ai-logo');
+    logo.alt = '';
+    setModelLogo(logo, message.model);
+    if (logo.hidden) logo.removeAttribute('src');
     heading.append(logo, element('span', '', modelName(message.model)));
     node.append(heading);
   }
   node.append(element('div', 'message-body'));
   if (message.role === 'assistant') {
+    node.append(element('div', 'message-options'));
     const copy = element('button', 'copy-button', 'Copiar');
     copy.type = 'button';
     copy.addEventListener('click', async () => {
       try {
-        await navigator.clipboard.writeText(message.content);
+        await navigator.clipboard.writeText(node.querySelector('.message-body').innerText);
         copy.textContent = 'Copiado';
       } catch {
         copy.textContent = 'No se pudo copiar';
@@ -159,6 +189,7 @@ function nearBottom() {
 function renderMessages() {
   ui['chat-title'].textContent = active.title;
   ui.welcome.hidden = active.messages.length > 0;
+  document.querySelector('.suggestions').hidden = ui.welcome.hidden;
   ui.messages.hidden = !active.messages.length;
   streamingRow = undefined;
   const rows = active.messages.map(message => {
@@ -201,6 +232,7 @@ function openConversation(chat) {
   renderHistory();
   renderMessages();
   updateControls();
+  updateModelPicker();
 }
 
 function syncModel() {
@@ -216,11 +248,42 @@ function syncModel() {
   if (ui.model.value) active.model = ui.model.value;
 }
 
+function updateModelPicker() {
+  const selected = ui.model.value;
+  setModelLogo(ui['model-logo'], selected || requestedModel);
+  ui['model-label'].textContent = selected ? modelName(selected) :
+    requestedModel ? modelName(requestedModel) + ' · sin conexión' :
+      models.length ? 'Elegir modelo' : ui.model.options[0]?.textContent ?? 'Sin modelos';
+  const trigger = ui['model-trigger'];
+  trigger.setAttribute('aria-label', selected ? 'Elegir modelo. Actual: ' + modelName(selected) : 'Elegir modelo');
+  trigger.setAttribute('aria-disabled', String(ui.model.disabled));
+  if (ui.model.disabled) ui['model-picker'].open = false;
+  ui['model-menu'].replaceChildren();
+  for (const model of models) {
+    const button = element('button');
+    button.type = 'button';
+    button.setAttribute('aria-pressed', String(model === selected));
+    const image = element('img', 'ai-logo');
+    image.alt = '';
+    setModelLogo(image, model);
+    button.append(image, element('span', '', modelName(model)));
+    button.addEventListener('click', () => {
+      ui.model.value = model;
+      ui.model.dispatchEvent(new Event('change'));
+      ui['model-picker'].open = false;
+      trigger.focus();
+    });
+    ui['model-menu'].append(button);
+  }
+}
+
 function updateControls() {
   const generating = Boolean(job && job.chat === active);
   ui.send.hidden = generating;
   ui.stop.hidden = !generating;
   ui.model.disabled = !models.length || generating;
+  ui['model-trigger'].setAttribute('aria-disabled', String(ui.model.disabled));
+  if (ui.model.disabled) ui['model-picker'].open = false;
   ui['refresh-models'].disabled = loadingCatalog || Boolean(job);
   ui.send.disabled = Boolean(job) || !ui.model.value || !ui.input.value.trim();
 }
@@ -254,6 +317,7 @@ async function loadCatalog() {
   } finally {
     loadingCatalog = false;
     updateControls();
+    updateModelPicker();
   }
 }
 
@@ -300,7 +364,9 @@ async function consumeStream(response, onText) {
 async function generate(chat) {
   if (job || !ui.model.value || chat !== active) return;
   const model = ui.model.value;
-  const messages = chat.messages.map(({ role, content }) => ({ role, content }));
+  const messages = chat.messages.map(({ role, content }) => ({
+    role, content: role === 'assistant' ? parseAnswer(content, false).text : content,
+  })).filter(message => message.content);
   const answer = { role: 'assistant', content: '', model };
   const controller = new AbortController();
   job = { chat, answer, controller };
@@ -309,6 +375,7 @@ async function generate(chat) {
   updateControls();
   setNotice('');
   ui.announcement.textContent = 'Esperando respuesta de ' + modelName(model) + '.';
+  let frame;
   try {
     const response = await fetch('/v1/chat/completions', {
       method: 'POST',
@@ -322,10 +389,14 @@ async function generate(chat) {
     }
     await consumeStream(response, content => {
       answer.content += content;
-      if (chat !== active || !streamingRow) return;
-      const follow = nearBottom();
-      updateMessage(streamingRow, answer, true);
-      if (follow) scrollDown();
+      if (frame || chat !== active || !streamingRow) return;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        if (chat !== active || !streamingRow) return;
+        const follow = nearBottom();
+        updateMessage(streamingRow, answer, true);
+        if (follow) scrollDown();
+      });
     });
     if (!answer.content.trim()) throw new Error('El modelo devolvió una respuesta vacía.');
     if (chat === active) ui.announcement.textContent = 'Respuesta completada.';
@@ -339,6 +410,7 @@ async function generate(chat) {
       }
     }
   } finally {
+    if (frame) cancelAnimationFrame(frame);
     job = undefined;
     persist();
     if (chat === active) {
@@ -375,6 +447,7 @@ ui.model.addEventListener('change', () => {
   active.model = ui.model.value;
   persist();
   updateControls();
+  updateModelPicker();
 });
 ui['refresh-models'].addEventListener('click', loadCatalog);
 ui.stop.addEventListener('click', () => job?.controller.abort());
@@ -392,13 +465,20 @@ document.addEventListener('keydown', event => {
     ui['new-chat'].click();
   }
 });
+ui['model-trigger'].addEventListener('click', event => {
+  if (ui.model.disabled) event.preventDefault();
+});
+document.addEventListener('click', event => {
+  if (!ui['model-picker'].contains(event.target)) ui['model-picker'].open = false;
+});
+ui['model-picker'].addEventListener('keydown', event => {
+  if (event.key === 'Escape' && ui['model-picker'].open) {
+    ui['model-picker'].open = false;
+    ui['model-trigger'].focus();
+  }
+});
 for (const suggestion of document.querySelectorAll('[data-prompt]')) {
-  suggestion.addEventListener('click', () => {
-    ui.input.value = suggestion.dataset.prompt;
-    resizeInput();
-    updateControls();
-    ui.input.focus();
-  });
+  suggestion.addEventListener('click', () => draftPrompt(suggestion.dataset.prompt));
 }
 
 setDrawer(false, false);

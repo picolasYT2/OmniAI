@@ -16,6 +16,11 @@ const playgroundAssets = new Map(await Promise.all([
   ['/playground', 'playground.html', 'text/html'],
   ['/playground.css', 'playground.css', 'text/css'],
   ['/playground.mjs', 'playground.mjs', 'text/javascript'],
+  ['/chat-format.mjs', 'chat-format.mjs', 'text/javascript'],
+  ['/markdown-it.mjs', 'markdown-it.mjs', 'text/javascript'],
+  ['/model-openai.svg', 'model-openai.svg', 'image/svg+xml'],
+  ['/model-gemini.svg', 'model-gemini.svg', 'image/svg+xml'],
+  ['/model-qwen.svg', 'model-qwen.svg', 'image/svg+xml'],
 ].map(async ([route, file, type]) => [
   route, { content: await readFile(new URL('./public/' + file, import.meta.url)), type },
 ])));

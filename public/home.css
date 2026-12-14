@@ -78,10 +78,8 @@ h2 { font-size: clamp(38px, 5.5vw, 91px); }
 .model-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; }
 .model-card { position: relative; display: flex; flex-direction: column; align-items: flex-start; padding: clamp(19px, 2.7vw, 34px); min-width: 0; gap: 12px; background: radial-gradient(ellipse at top left, #3c100c 0, #190b0a 52%, #110807 100%); border: 1px solid var(--line); border-radius: 14px; }
 .model-card:hover { border-color: #e3432f82; }
-.model-mark { width: 32px; height: 32px; color: #ff866e; display: block; margin-bottom: 9px; }
-.mark-gpt { border-radius: 50%; border: 1px solid currentColor; background: radial-gradient(circle, currentColor 0 3%, transparent 8% 38%, #ff866e55 40% 46%, transparent 49%); }
-.mark-gemini { background: currentColor; clip-path: polygon(50% 0,62% 34%,100% 50%,62% 64%,50% 100%,36% 64%,0 50%,36% 36%); }
-.mark-qwen { background: currentColor; clip-path: polygon(50% 0,100% 50%,50% 100%,0 50%,50% 0,50% 21%,21% 50%,50% 79%,79% 50%,50% 21%); }
+.model-mark { width: 32px; height: 32px; object-fit: contain; display: block; margin-bottom: 9px; }
+.mark-gpt { filter: invert(1); }
 .model-card h3 { font-size: clamp(23px, 3vw, 42px); line-height: 1; letter-spacing: -.045em; }
 .model-card p { color: var(--muted); font-size: 14px; flex: 1; }
 .model-card code { font: 12px ui-monospace, monospace; color: #ff9a84; overflow-wrap: anywhere; }
