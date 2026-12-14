@@ -5,7 +5,7 @@ const ui = Object.fromEntries([
   'sidebar', 'scrim', 'menu', 'new-chat', 'search', 'history', 'chat-title', 'model',
   'viewport', 'welcome', 'messages', 'feedback', 'notice', 'retry', 'composer',
   'input', 'send', 'stop', 'catalog-status', 'announcement', 'refresh-models',
-  'image-button', 'image-file', 'image-preview', 'image-thumbnail', 'image-remove',
+  'image-button', 'gemini-text-only',
   'model-picker', 'model-trigger', 'model-logo', 'model-label', 'model-menu',
 ].map(id => [id, byId(id)]));
 
@@ -27,11 +27,7 @@ let job;
 let loadingCatalog = false;
 let retryAction;
 let streamingRow;
-let attachment;
-let imageLoading = false;
-let imageSelection = 0;
 export const inWork = () => document.body.dataset.mode === 'work';
-const supportsImage = () => !inWork() && ui.model.value.startsWith('gemini/');
 const validImage = value => typeof value === 'string' && value.startsWith('data:image/jpeg;base64,');
 
 
@@ -241,7 +237,6 @@ function openConversation(chat) {
   active = chat;
   requestedModel = '';
   ui.input.value = '';
-  clearImage();
   resizeInput();
   setDrawer(false, document.body.classList.contains('drawer-open'));
   setNotice('');
@@ -295,9 +290,9 @@ function updateModelPicker() {
 }
 
 export function updateControls() {
-  ui['image-button'].hidden = !supportsImage();
-  ui['image-preview'].hidden = !supportsImage() || !attachment;
-  ui['image-file'].disabled = Boolean(job);
+  const geminiChat = !inWork() && ui.model.value.startsWith('gemini/');
+  ui['image-button'].hidden = !geminiChat;
+  ui['gemini-text-only'].hidden = !geminiChat;
   if (inWork()) {
     ui.model.disabled = !models.length;
     document.dispatchEvent(new Event('vertice:work-controls'));
@@ -310,7 +305,7 @@ export function updateControls() {
   ui['model-trigger'].setAttribute('aria-disabled', String(ui.model.disabled));
   if (ui.model.disabled) ui['model-picker'].open = false;
   ui['refresh-models'].disabled = loadingCatalog || Boolean(job);
-  ui.send.disabled = Boolean(job) || imageLoading || !ui.model.value || (!ui.input.value.trim() && !(supportsImage() && attachment));
+  ui.send.disabled = Boolean(job) || !ui.model.value || !ui.input.value.trim();
 }
 
 export function resizeInput() {
@@ -389,13 +384,8 @@ async function consumeStream(response, onText) {
 async function generate(chat) {
   if (job || !ui.model.value || chat !== active) return;
   const model = ui.model.value;
-  const latestImage = model.startsWith('gemini/') ? chat.messages.findLast(message => message.role === 'user' && validImage(message.image)) : undefined;
-  const messages = chat.messages.map(message => ({
-    role: message.role,
-    content: message === latestImage ? [
-      { type: 'text', text: message.content || 'Describí la imagen.' },
-      { type: 'image_url', image_url: { url: message.image } },
-    ] : message.role === 'assistant' ? parseAnswer(message.content, false).text : message.content,
+  const messages = chat.messages.map(({ role, content }) => ({
+    role, content: role === 'assistant' ? parseAnswer(content, false).text : content,
   })).filter(message => message.content);
   const answer = { role: 'assistant', content: '', model };
   const controller = new AbortController();
@@ -451,62 +441,6 @@ async function generate(chat) {
   }
 }
 
-function clearImage() {
-  imageSelection++;
-  attachment = undefined;
-  imageLoading = false;
-  ui['image-file'].value = '';
-  ui['image-thumbnail'].removeAttribute('src');
-  updateControls();
-}
-
-async function compressImage(file) {
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 15 * 1024 * 1024) {
-    throw new Error('Elegí una imagen JPG, PNG o WebP de hasta 15 MB.');
-  }
-  const bitmap = await createImageBitmap(file);
-  try {
-    const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d', { alpha: false });
-    for (const limit of [1440, 1080, 720, 480]) {
-      const scale = Math.min(1, limit / Math.max(bitmap.width, bitmap.height));
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      ctx.fillStyle = '#fff';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      const result = canvas.toDataURL('image/jpeg', 0.82);
-      if (validImage(result) && result.length <= 480_000) return result;
-    }
-    throw new Error('La imagen es demasiado grande.');
-  } finally {
-    bitmap.close();
-  }
-}
-
-ui['image-file'].addEventListener('change', async () => {
-  const file = ui['image-file'].files[0];
-  if (!file) return;
-  clearImage();
-  const selection = imageSelection;
-  imageLoading = true;
-  updateControls();
-  setNotice('');
-  try {
-    const data = await compressImage(file);
-    if (selection !== imageSelection) return;
-    attachment = data;
-    ui['image-thumbnail'].src = data;
-  } catch (error) {
-    if (selection === imageSelection) setNotice(error.message || 'No se pudo leer la imagen.');
-  } finally {
-    if (selection === imageSelection) {
-      imageLoading = false;
-      updateControls();
-    }
-  }
-});
-ui['image-remove'].addEventListener('click', clearImage);
 export function refreshChatView() {
   renderHistory();
   const follow = nearBottom();
@@ -520,11 +454,9 @@ ui.composer.addEventListener('submit', event => {
   event.preventDefault();
   if (inWork()) return;
   const content = ui.input.value.trim();
-  const image = supportsImage() ? attachment : undefined;
-  if ((!content && !image) || !ui.model.value || job || imageLoading) return;
-  if (!active.messages.length) active.title = content.replace(/\s+/g, ' ').slice(0, 65) || 'Imagen adjunta';
-  active.messages.push({ role: 'user', content, ...(image ? { image } : {}) });
-  clearImage();
+  if (!content || !ui.model.value || job) return;
+  if (!active.messages.length) active.title = content.replace(/\s+/g, ' ').slice(0, 65);
+  active.messages.push({ role: 'user', content });
   remember(active);
   renderHistory();
   ui.input.value = '';

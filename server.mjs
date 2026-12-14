@@ -71,12 +71,6 @@ function readConfig(env) {
 
   return {
     providers,
-    geminiVision: {
-      id: 'gemini',
-      url: new URL('https://generativelanguage.googleapis.com/v1beta/openai/'),
-      key: env.GEMINI_VISION_API_KEY?.trim(),
-      model: env.GEMINI_VISION_MODEL?.trim() || 'gemini-flash-latest',
-    },
     host: env.HOST || '127.0.0.1',
     port: readInt('PORT', 8787, 65535),
     catalogTimeout: readInt('CATALOG_TIMEOUT_MS', 15000, 120000),
@@ -201,13 +195,12 @@ async function chat(req, res, config) {
   const { provider, model } = resolveModel(config, body.model);
   const imageInput = body.messages.some(message => Array.isArray(message.content) &&
     message.content.some(part => part?.type === 'image_url'));
-  if (imageInput && provider.id !== 'gemini') {
-    throw new ApiError(400, 'image_model_unsupported', 'Seleccioná Gemini para enviar una imagen.');
+  if (imageInput) {
+    const gemini = provider.id === 'gemini';
+    throw new ApiError(400, 'image_model_unsupported', gemini
+      ? 'Gemini en modo invitado solo admite texto'
+      : 'Este modelo solo admite texto.');
   }
-  const vision = imageInput && config.geminiVision.key ? config.geminiVision : undefined;
-  // The guest relay can start SSE with HTTP 200 before rejecting an upload.
-  // Check its HTTP response before committing the client stream headers.
-  const upstreamStream = Boolean(body.stream && (!imageInput || vision));
   const sseHeaders = {
     'content-type': 'text/event-stream; charset=utf-8',
     'cache-control': 'no-cache, no-transform',
@@ -219,10 +212,10 @@ async function chat(req, res, config) {
   res.once('close', abort);
   if (res.destroyed) client.abort();
   try {
-    const response = await callProvider(vision ?? provider, 'chat/completions', AbortSignal.any([timeout, client.signal]), {
-      ...body, model: vision?.model ?? model, stream: upstreamStream,
+    const response = await callProvider(provider, 'chat/completions', AbortSignal.any([timeout, client.signal]), {
+      ...body, model, stream: body.stream ?? false,
     });
-    if (upstreamStream) {
+    if (body.stream) {
       if (!response.body || !/^text\/event-stream(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')) {
         await response.body?.cancel();
         throw new ApiError(502, 'invalid_provider_response', provider.id + ' no devolvió una secuencia SSE.');
@@ -244,23 +237,10 @@ async function chat(req, res, config) {
     })) {
       throw new ApiError(502, 'empty_provider_response', provider.id + ' devolvió una respuesta vacía.');
     }
-    if (body.stream) {
-      const { id, created, model, choices } = result;
-      const chunks = choices.map(({ message, index, finish_reason }) => ({
-        index, delta: message, finish_reason,
-      }));
-      res.writeHead(200, sseHeaders);
-      res.end('data: ' + JSON.stringify({ id, object: 'chat.completion.chunk', created, model, choices: chunks }) +
-        '\n\ndata: [DONE]\n\n');
-      return;
-    }
     sendJson(res, 200, result);
   } catch (error) {
     if (client.signal.aborted || res.destroyed) return;
     if (timeout.aborted) throw new ApiError(504, 'provider_timeout', provider.id + ' superó el tiempo de espera.');
-    if (imageInput && !vision && error instanceof ApiError && error.code === 'provider_error') {
-      throw new ApiError(502, 'gemini_image_unavailable', 'Gemini invitado no pudo procesar la imagen. Podés reintentar o enviar un mensaje de texto.');
-    }
     if (error instanceof ApiError) throw error;
     throw new ApiError(502, 'provider_error', 'Falló la conexión o la respuesta de ' + provider.id + '.');
   } finally {

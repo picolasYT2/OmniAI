@@ -77,16 +77,12 @@
         </div>
       <div id="feedback" class="feedback" hidden><p id="notice" role="status"></p><button id="retry" type="button">Reintentar</button></div>
       <p id="work-error" class="feedback" role="alert" hidden></p>
-      <div id="image-preview" class="attachment-preview" hidden>
-        <img id="image-thumbnail" alt="Imagen adjunta">
-        <button id="image-remove" type="button" aria-label="Quitar imagen">×</button>
-      </div>
       <p id="work-selected" class="attachment-preview" hidden></p>
+      <p id="gemini-text-only" class="composer-hint" role="status" hidden>Gemini en modo invitado solo admite texto</p>
       <form id="composer" class="composer">
-        <label id="image-button" class="attachment-button" title="Adjuntar imagen" hidden>
-          <input id="image-file" class="sr-only" type="file" accept="image/png,image/jpeg,image/webp" aria-label="Adjuntar imagen">
+        <button id="image-button" class="attachment-button" type="button" aria-label="Adjuntar imagen" aria-describedby="gemini-text-only" disabled hidden>
           <span aria-hidden="true">＋</span>
-        </label>
+        </button>
         <label id="work-attach" class="attachment-button" title="Adjuntar archivos" hidden>
           <input id="work-uploads" class="sr-only" type="file" multiple aria-label="Adjuntar archivos">
           <span aria-hidden="true">＋</span>

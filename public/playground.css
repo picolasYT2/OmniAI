@@ -214,8 +214,8 @@ kbd { color: var(--muted); font: 11px ui-monospace, monospace; border: 1px solid
   margin: 0 0 8px; border: 1px solid var(--border); border-radius: 12px;
   padding: 6px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere;
 }
-.attachment-preview img { height: 57px; max-width: 110px; border-radius: 6px; object-fit: contain; }
-.attachment-preview button { color: var(--text); min-width: 30px; min-height: 29px; }
+.attachment-button:disabled { opacity: .45; }
+.composer-hint { margin: 0 4px 6px; color: var(--muted); font-size: 12px; }
 .message-image { display: block; max-width: min(100%, 300px); max-height: 235px; border-radius: 10px; object-fit: contain; }
 .message-image:not(:only-child) { margin-bottom: .6em; }
 body[data-mode="work"] #feedback { display: none; }

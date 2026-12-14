@@ -54,12 +54,10 @@ El comando `npm run smoke` ya lee el archivo `.env`. Podés verificar un modelo 
 
 Para probar el despliegue con los proxies ya configurados, ejecutá `VERTICE_URL=https://tu-servicio.onrender.com npm run smoke`.
 
-### Imágenes de Gemini y NoTrack
+### Gemini invitado y NoTrack
 
-El Playground admite JPG, PNG y WebP en Gemini. La API recibe una parte
-`image_url` junto al texto. Si el proveedor invitado rechaza imágenes,
-`GEMINI_VISION_API_KEY` habilita la ruta oficial de Gemini solo para solicitudes
-con imágenes. Con `GEMINI_VISION_MODEL` se puede elegir el modelo de esa ruta.
+Gemini usa el proxy web en modo invitado. Solo admite texto. Las solicitudes
+con una parte `image_url` reciben HTTP 400.
 
 `NOTRACK_API_KEY` habilita `notrack/notrack-uncensored` mediante la API oficial
 de NoTrack. Configurala solo en un despliegue que cumpla sus condiciones de
