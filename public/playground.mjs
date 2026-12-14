@@ -14,6 +14,7 @@ const names = new Map([
   ['gpt6', 'GPT‑6'],
   ['gemini/gemini-auto', 'Gemini'],
   ['qwen/qwen3', 'Qwen3'],
+  ['nvidia/nemotron-3.5-lightning', 'Nemotron 3.5 Lightning'],
   ['notrack/notrack-uncensored', 'NoTrack'],
 ]);
 const modelName = id => names.get(id) ?? id;
@@ -89,14 +90,38 @@ export function renderHistory() {
     icon.setAttribute('aria-hidden', 'true');
     button.append(icon, element('span', '', chat.title));
     button.addEventListener('click', () => openConversation(chat));
-    ui.history.append(button);
+    ui.history.append(historyRow(button, 'Borrar chat', chat.title, () => deleteChat(chat)));
   }
+}
+
+export function historyRow(open, action, title, remove, disabled = false) {
+  const row = element('div', 'history-row');
+  const button = element('button', 'history-delete');
+  button.type = 'button';
+  button.disabled = disabled;
+  button.title = action;
+  button.setAttribute('aria-label', action + ': ' + title);
+  button.addEventListener('click', remove);
+  row.append(open, button);
+  return row;
+}
+
+function deleteChat(chat) {
+  if (!window.confirm('¿Borrar “' + chat.title + '”?')) return;
+  const index = chats.indexOf(chat);
+  if (index < 0) return;
+  chats.splice(index, 1);
+  persist();
+  if (chat === active) openConversation(newConversation(ui.model.value));
+  else renderHistory();
+  if (!mobile.matches || document.body.classList.contains('drawer-open')) ui['new-chat'].focus();
 }
 
 const logoFiles = new Map([
   ['gpt6', 'openai'],
   ['gemini/gemini-auto', 'gemini'],
   ['qwen/qwen3', 'qwen'],
+  ['nvidia/nemotron-3.5-lightning', 'nvidia'],
 ]);
 
 function setModelLogo(image, id) {
@@ -263,7 +288,7 @@ function syncModel() {
 function updateModelPicker() {
   const selected = ui.model.value;
   setModelLogo(ui['model-logo'], selected || requestedModel);
-  ui['model-label'].textContent = selected ? modelName(selected) :
+  ui['model-label'].textContent = selected ? (selected.startsWith('nvidia/') ? 'Nemotron' : modelName(selected)) :
     requestedModel ? modelName(requestedModel) + ' · sin conexión' :
       models.length ? 'Elegir modelo' : ui.model.options[0]?.textContent ?? 'Sin modelos';
   const trigger = ui['model-trigger'];

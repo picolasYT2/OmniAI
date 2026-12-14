@@ -8,6 +8,8 @@ const MAX_REQUEST_BYTES = 1024 * 1024;
 const CATALOG_TTL_MS = 30_000;
 const GPT_ALIAS = 'gpt6';
 const GPT_MODEL = 'gpt-6';
+const NEMOTRON_MODEL = 'nvidia/nemotron-3.5-lightning:free';
+const NEMOTRON_ALIAS = 'nemotron-3.5-lightning';
 const playgroundAssets = new Map(await Promise.all([
   ['/home', 'home.html', 'text/html'],
   ['/home.css', 'home.css', 'text/css'],
@@ -23,6 +25,7 @@ const playgroundAssets = new Map(await Promise.all([
   ['/markdown-it.mjs', 'markdown-it.mjs', 'text/javascript'],
   ['/model-openai.svg', 'model-openai.svg', 'image/svg+xml'],
   ['/model-gemini.svg', 'model-gemini.svg', 'image/svg+xml'],
+  ['/model-nvidia.svg', 'model-nvidia.svg', 'image/svg+xml'],
   ['/model-qwen.svg', 'model-qwen.svg', 'image/svg+xml'],
 ].map(async ([route, file, type]) => [
   route, { content: await readFile(new URL('./public/' + file, import.meta.url)), type },
@@ -39,10 +42,12 @@ class ApiError extends Error {
 
 function readConfig(env) {
   const providers = new Map();
-  for (const id of ['gpt', 'gemini', 'qwen', 'notrack']) {
+  for (const id of ['gpt', 'gemini', 'qwen', 'nvidia', 'notrack']) {
     const prefix = id.toUpperCase();
     const key = env[prefix + '_API_KEY']?.trim();
-    const base = id === 'notrack' ? (key ? 'https://api.notrack.ai/v1' : '') : env[prefix + '_BASE_URL']?.trim();
+    const base = id === 'notrack' ? (key ? 'https://api.notrack.ai/v1' : '') :
+      id === 'nvidia' ? (env.NVIDIA_BASE_URL?.trim() || 'https://api.kilo.ai/api/gateway') :
+        env[prefix + '_BASE_URL']?.trim();
     const filter = env[prefix + '_MODELS']?.split(',').map(value => value.trim()).filter(Boolean);
     if (!base) {
       providers.set(id, { id, enabled: false });
@@ -55,8 +60,10 @@ function readConfig(env) {
     providers.set(id, {
       id, enabled: true, url, key,
       allowedModels: id === 'gpt' ? new Set([GPT_MODEL]) :
-        id === 'notrack' ? new Set(['notrack-uncensored']) : filter?.length ? new Set(filter) : null,
-      alias: id === 'qwen' && filter?.length === 1 && env.QWEN_ALIAS?.trim()
+        id === 'nvidia' ? new Set([NEMOTRON_MODEL]) :
+          id === 'notrack' ? new Set(['notrack-uncensored']) : filter?.length ? new Set(filter) : null,
+      alias: id === 'nvidia' ? { id: NEMOTRON_ALIAS, upstreamId: NEMOTRON_MODEL } :
+        id === 'qwen' && filter?.length === 1 && env.QWEN_ALIAS?.trim()
         ? { id: env.QWEN_ALIAS.trim(), upstreamId: filter[0] } : null,
     });
   }
@@ -108,10 +115,11 @@ async function callProvider(provider, path, signal, body) {
   const headers = { accept: body?.stream ? 'text/event-stream' : 'application/json' };
   if (provider.key) headers.authorization = 'Bearer ' + provider.key;
   if (body) headers['content-type'] = 'application/json';
+  const payload = body && provider.id === 'nvidia' ? { reasoning: { enabled: false }, ...body } : body;
   const response = await fetch(new URL(path, provider.url), {
     method: body ? 'POST' : 'GET',
     headers,
-    body: body ? JSON.stringify(body) : undefined,
+    body: payload ? JSON.stringify(payload) : undefined,
     redirect: 'error',
     signal,
   });

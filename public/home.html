@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#090505">
-  <meta name="description" content="Probá GPT, Gemini y Qwen desde un chat o una API abierta.">
-  <title>Vértice · Tres modelos, una API</title>
+  <meta name="description" content="Probá GPT, Gemini, Qwen y Nemotron desde un chat o una API abierta.">
+  <title>Vértice · Varios modelos, una API</title>
   <link rel="stylesheet" href="/home.css">
   <script type="module" src="/home.mjs"></script>
 </head>
@@ -26,8 +26,8 @@
         <div class="space" aria-hidden="true"><div class="orbit-fallback"></div><canvas id="orbit"></canvas></div>
         <div class="hero-shade" aria-hidden="true"></div>
         <div class="hero-content">
-          <h1 id="hero-title"><span>Tres modelos.</span><span>Una API<span class="point">.</span></span></h1>
-          <p>Conversá con GPT, Gemini y Qwen desde el mismo chat. Sin cuenta y sin clave.</p>
+          <h1 id="hero-title"><span>Varios modelos.</span><span>Una API<span class="point">.</span></span></h1>
+          <p>Conversá con GPT, Gemini, Qwen y Nemotron desde el mismo chat. Sin cuenta y sin clave.</p>
           <a class="cta" href="/playground">Abrir chat <span aria-hidden="true">↗</span></a>
         </div>
         <a class="hero-scroll" href="#modelos">Explorá los modelos <span aria-hidden="true">↓</span></a>
@@ -37,7 +37,7 @@
 
     <section class="statement" aria-labelledby="statement-title">
       <div class="wrap statement-inner">
-        <h2 id="statement-title">Una pregunta.<br>Tres perspectivas.</h2>
+        <h2 id="statement-title">Una pregunta.<br>Varias perspectivas.</h2>
         <p>Usá el selector del chat para cambiar de modelo durante una conversación y probar cómo responde cada uno.</p>
       </div>
     </section>
@@ -65,6 +65,13 @@
           <p>Probá ejemplos de código y preguntas en distintos idiomas.</p>
           <code>qwen/qwen3</code>
           <a href="/playground?model=qwen%2Fqwen3">Probar Qwen3 <span aria-hidden="true">↗</span></a>
+        </article>
+        <article class="model-card">
+          <img class="model-mark" src="/model-nvidia.svg" alt="" width="32" height="32">
+          <h3>Nemotron 3.5 Lightning</h3>
+          <p>Conversá con el modelo de texto de NVIDIA.</p>
+          <code>nvidia/nemotron-3.5-lightning</code>
+          <a href="/playground?model=nvidia%2Fnemotron-3.5-lightning">Probar Nemotron <span aria-hidden="true">↗</span></a>
         </article>
       </div>
     </section>

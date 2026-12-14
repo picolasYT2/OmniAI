@@ -1,4 +1,4 @@
-import { inWork, messageRow, refreshChatView, resizeInput, setDrawer, updateControls } from './playground.mjs';
+import { historyRow, inWork, messageRow, refreshChatView, resizeInput, setDrawer, updateControls } from './playground.mjs';
 
 const byId = id => document.getElementById(id);
 const ui = Object.fromEntries([
@@ -88,8 +88,34 @@ function renderSpaces() {
     button.title = item.title;
     if (item.id === selected) button.setAttribute('aria-current', 'true');
     button.addEventListener('click', () => choose(item.id));
-    return button;
+    return historyRow(button, 'Borrar espacio', item.title, () => deleteSpace(item), pending(item.state));
   }));
+}
+
+async function deleteSpace(item) {
+  if (busy || pending(item.state) || !window.confirm('¿Borrar “' + item.title + '” y sus archivos?')) return;
+  busy = true;
+  updateWorkControls();
+  errorText();
+  try {
+    await request('/' + item.id, { method: 'DELETE' });
+    if (selected === item.id) {
+      selected = null;
+      active = undefined;
+      save(recentKey, '');
+    }
+    ++loadNumber;
+    lastSpaceList = lastSpaceList.filter(space => space.id !== item.id);
+    renderSpaces();
+    renderTask();
+    if (inWork()) ui['new-chat'].focus();
+  } catch (error) {
+    errorText(error.message);
+  } finally {
+    busy = false;
+    updateWorkControls();
+    schedule();
+  }
 }
 
 async function download(path) {

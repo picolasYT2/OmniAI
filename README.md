@@ -9,6 +9,7 @@ Pasarela de chat compatible con OpenAI para GPT, Gemini y Qwen. Código de Picol
 | `gpt6` | [ChatGPT Proxy](https://github.com/lordmacu/chatgpt-proxy) | `https://chatgpt-proxy-chi-five.vercel.app/v1` | Opcional (`GPT_API_KEY`) |
 | `gemini/` | [Gemini Web Proxy](https://github.com/Avasz/gemini-web-to-openai-proxy) | `http://127.0.0.1:8085/v1` | `GEMINI_API_KEY` |
 | `qwen/` | [Free.ai](https://free.ai/api/) | `https://api.free.ai/v1` | Opcional (`QWEN_API_KEY`) |
+| `nvidia/nemotron-3.5-lightning` | Kilo Gateway | `https://api.kilo.ai/api/gateway` | Sin clave por defecto |
 
 El catálogo muestra `gpt6` cuando el proxy anuncia `gpt-6`. Gemini se conecta en modo invitado y el catálogo oculta los modelos que el proxy declara inaccesibles. Qwen se publica como `qwen/qwen3`. El endpoint identifica el modelo servido en el campo `model` de la respuesta. `/v1/providers` comprueba el catálogo y `npm run smoke` prueba el chat para cada modelo publicado.
 
@@ -50,7 +51,7 @@ El comando `npm run smoke` ya lee el archivo `.env`. Podés verificar un modelo 
 
 ## Render
 
-`render.yaml` define un Web Service en el plan **Free** para la pasarela. Los tres proxies tienen que estar accesibles desde Render, en servicios accesibles por HTTP. En Render, `127.0.0.1` apunta a la propia instancia. Configurá las URLs completas con `/v1` y las claves de los proxies en **Environment**. Si un proveedor queda sin URL, `/v1/providers` lo indica como `disabled`.
+`render.yaml` define un Web Service en el plan **Free** para la pasarela. Los proveedores configurados tienen que estar accesibles desde Render, en servicios accesibles por HTTP. En Render, `127.0.0.1` apunta a la propia instancia. Configurá las URLs completas con `/v1` y las claves de los proxies en **Environment**. Si un proveedor queda sin URL, `/v1/providers` lo indica como `disabled`.
 
 Para probar el despliegue con los proxies ya configurados, ejecutá `VERTICE_URL=https://tu-servicio.onrender.com npm run smoke`.
 

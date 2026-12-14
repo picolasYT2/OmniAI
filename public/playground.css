@@ -48,6 +48,14 @@ kbd { color: var(--muted); font: 11px ui-monospace, monospace; border: 1px solid
 .history button { width: 100%; border: 1px solid transparent; background: transparent; text-align: left; display: flex; gap: 8px; align-items: center; border-radius: 9px; padding: 9px 8px; min-height: 39px; font-size: 13px; }
 .history button span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .history button:hover, .history button[aria-current="true"] { background: #301916; border-color: #4f2c26; }
+.history-row { display: grid; grid-template-columns: minmax(0, 1fr) 42px; gap: 2px; }
+.history-row .history-delete { justify-content: center; color: var(--muted); padding: 0; }
+.history-delete::before {
+  content: ""; width: 14px; height: 16px; flex: none; background: currentColor;
+  clip-path: polygon(0 18%, 29% 18%, 29% 6%, 71% 6%, 71% 18%, 100% 18%, 100% 28%, 88% 28%, 82% 96%, 18% 96%, 12% 28%, 0 28%, 0 18%, 23% 28%, 28% 86%, 72% 86%, 77% 28%, 23% 28%);
+}
+.history-row .history-delete:hover { color: var(--accent); }
+.history-row .history-delete:disabled { opacity: .4; background: transparent; border-color: transparent; }
 .history-icon { color: var(--muted); font-size: 15px; }
 .side-footer { padding-top: 9px; border-top: 1px solid var(--border); }
 .side-footer a { min-height: 42px; display: flex; align-items: center; gap: 9px; border-radius: 8px; padding: 0 8px; color: var(--muted); font-size: 13px; }

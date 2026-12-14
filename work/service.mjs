@@ -62,6 +62,7 @@ export function createWorkService({ dbPath, complete, hasModel }) {
   const put = db.prepare(`INSERT INTO spaces (id, owner, state, updated, payload) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET state=excluded.state, updated=excluded.updated, payload=excluded.payload`);
   const one = db.prepare('SELECT payload FROM spaces WHERE id=? AND owner=?');
+  const remove = db.prepare('DELETE FROM spaces WHERE id=? AND owner=?');
   const list = db.prepare('SELECT payload FROM spaces WHERE owner=? ORDER BY updated DESC LIMIT 30');
   const pending = db.prepare("SELECT owner,payload FROM spaces WHERE state='queued' ORDER BY updated LIMIT 1");
   const activeCount = db.prepare("SELECT count(*) AS n FROM spaces WHERE state IN ('queued','running')");
@@ -159,16 +160,24 @@ export function createWorkService({ dbPath, complete, hasModel }) {
     if (path === '/v1/work') {
       if (req.method === 'GET') return sendJson(res, 200, { data: list.all(owner).map(row => describe(JSON.parse(row.payload))) });
       if (req.method === 'POST') {
+        const body = await readJson(req);
         if (count.get(owner).n >= 30) throw new WorkError(429, 'work_space_limit', 'Ya tenés 30 espacios guardados.');
-        return sendJson(res, 202, start(owner, { id: randomUUID(), files: [] }, await readJson(req)));
+        return sendJson(res, 202, start(owner, { id: randomUUID(), files: [] }, body));
       }
     }
     const match = new RegExp('^/v1/work/(' + ID + ')(?:/(archive|file))?$').exec(path);
+    const isUpdate = match && !match[2] && req.method === 'POST';
+    const body = isUpdate ? await readJson(req) : undefined;
     const row = match && one.get(match[1], owner);
     if (!row) throw new WorkError(404, 'work_not_found', 'No encontramos ese espacio de trabajo.');
     const item = JSON.parse(row.payload);
     if (!match[2] && req.method === 'GET') return sendJson(res, 200, describe(item, true));
-    if (!match[2] && req.method === 'POST') return sendJson(res, 202, start(owner, item, await readJson(req)));
+    if (isUpdate) return sendJson(res, 202, start(owner, item, body));
+    if (!match[2] && req.method === 'DELETE') {
+      if (ACTIVE.has(item.state)) throw new WorkError(409, 'work_busy', 'Esperá a que termine la tarea antes de borrar el espacio.');
+      remove.run(item.id, owner);
+      return sendJson(res, 200, { id: item.id, deleted: true });
+    }
     if (req.method === 'GET' && match[2]) {
       if (match[2] === 'archive') {
         const contents = Object.create(null);
