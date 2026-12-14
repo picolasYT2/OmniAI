@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#090505">
+  <meta name="description" content="Probá GPT, Gemini y Qwen desde un chat o una API abierta.">
+  <title>Vértice · Tres modelos, una API</title>
+  <link rel="stylesheet" href="/home.css">
+  <script type="module" src="/home.mjs"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Ir al contenido</a>
+  <nav class="nav" aria-label="Navegación principal">
+    <a class="brand" href="/" aria-label="Inicio de Vértice"><i aria-hidden="true"></i>Vértice</a>
+    <div class="nav-links">
+      <a href="#modelos">Modelos</a>
+      <a href="#api">API</a>
+    </div>
+    <a class="nav-chat" href="/playground">Abrir chat <span aria-hidden="true">↗</span></a>
+  </nav>
+
+  <main id="main">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-stage">
+        <div class="space" aria-hidden="true"><div class="orbit-fallback"></div><canvas id="orbit"></canvas></div>
+        <div class="hero-shade" aria-hidden="true"></div>
+        <div class="hero-content">
+          <h1 id="hero-title"><span>Tres modelos.</span><span>Una API<span class="point">.</span></span></h1>
+          <p>Conversá con GPT, Gemini y Qwen desde el mismo chat. Sin cuenta y sin clave.</p>
+          <a class="cta" href="/playground">Abrir chat <span aria-hidden="true">↗</span></a>
+        </div>
+        <a class="hero-scroll" href="#modelos">Explorá los modelos <span aria-hidden="true">↓</span></a>
+        <div class="hero-flood" aria-hidden="true"></div>
+      </div>
+    </section>
+
+    <section class="statement" aria-labelledby="statement-title">
+      <div class="wrap statement-inner">
+        <h2 id="statement-title">Una pregunta.<br>Tres perspectivas.</h2>
+        <p>Usá el selector del chat para cambiar de modelo durante una conversación y probar cómo responde cada uno.</p>
+      </div>
+    </section>
+
+    <section id="modelos" class="wrap models" aria-labelledby="models-title">
+      <div class="section-title"><h2 id="models-title">Elegí un <em>modelo.</em></h2><a href="/v1/models">Ver catálogo de la API ↗</a></div>
+      <div class="model-grid">
+        <article class="model-card">
+          <span class="model-mark mark-gpt" aria-hidden="true"></span>
+          <h3>GPT‑6</h3>
+          <p>Explorá ideas, redactá y resolvé dudas.</p>
+          <code>gpt6</code>
+          <a href="/playground?model=gpt6">Probar GPT‑6 <span aria-hidden="true">↗</span></a>
+        </article>
+        <article class="model-card">
+          <span class="model-mark mark-gemini" aria-hidden="true"></span>
+          <h3>Gemini</h3>
+          <p>Pedile explicaciones y resúmenes de texto.</p>
+          <code>gemini/gemini-auto</code>
+          <a href="/playground?model=gemini%2Fgemini-auto">Probar Gemini <span aria-hidden="true">↗</span></a>
+        </article>
+        <article class="model-card">
+          <span class="model-mark mark-qwen" aria-hidden="true"></span>
+          <h3>Qwen3</h3>
+          <p>Probá ejemplos de código y preguntas en distintos idiomas.</p>
+          <code>qwen/qwen3</code>
+          <a href="/playground?model=qwen%2Fqwen3">Probar Qwen3 <span aria-hidden="true">↗</span></a>
+        </article>
+      </div>
+    </section>
+
+    <section id="api" class="integration" aria-labelledby="api-title">
+      <div class="wrap api-grid">
+        <div><h2 id="api-title">Integrá <em>Vértice.</em></h2><p>Consultá el catálogo o conectá tu app a la API compatible con OpenAI. Las respuestas de chat también se pueden recibir en streaming.</p><a href="/v1/models" class="secondary">Ver modelos disponibles ↗</a></div>
+        <div class="terminal">
+          <div class="terminal-head"><span>cURL</span><button id="copy-api" type="button" hidden>Copiar</button></div>
+          <pre><code id="api-example">curl https://vertice-api-u7tm.onrender.com/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model":"gpt6","messages":[{"role":"user","content":"Hola"}]}'</code></pre>
+          <p id="copy-status" class="visually-hidden" aria-live="polite"></p>
+        </div>
+      </div>
+    </section>
+
+    <section class="closing" aria-label="Entrar al playground">
+      <div class="eclipse" aria-hidden="true"></div>
+      <div class="closing-content"><h2>Tu turno<span class="point">.</span></h2><a class="cta" href="/playground">Abrir chat <span aria-hidden="true">↗</span></a></div>
+    </section>
+  </main>
+  <footer class="wrap footer"><a class="brand" href="/"><i aria-hidden="true"></i>Vértice</a><span>Por Picolas</span><a href="/v1/models">Catálogo ↗</a></footer>
+</body>
+</html>

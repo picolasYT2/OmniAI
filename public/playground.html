@@ -12,7 +12,7 @@
 <body>
   <button class="scrim" id="scrim" type="button" aria-label="Cerrar conversaciones" hidden></button>
   <aside class="sidebar" id="sidebar" aria-label="Conversaciones">
-    <div class="brand"><span class="logo" aria-hidden="true"></span><span>Vértice<span class="brand-dot">.</span></span></div>
+    <a class="brand" href="/" aria-label="Inicio de Vértice"><span class="logo" aria-hidden="true"></span><span>Vértice<span class="brand-dot">.</span></span></a>
     <button class="new-chat" id="new-chat" type="button"><span class="plus" aria-hidden="true">+</span> Nuevo chat <kbd aria-hidden="true">N</kbd></button>
     <label class="search"><span class="glass-icon" aria-hidden="true"></span><input id="search" type="search" aria-label="Buscar chats" placeholder="Buscar chats"></label>
     <div class="history-section">
@@ -58,7 +58,7 @@
         <button class="send stop" id="stop" type="button" aria-label="Detener respuesta" hidden><span aria-hidden="true"></span></button>
       </form>
       <div class="composer-meta">
-        <span id="catalog-status" role="status">Conectando con Vértice…</span>
+        <div class="catalog-controls"><span id="catalog-status" role="status">Conectando con Vértice…</span><button id="refresh-models" type="button" aria-label="Actualizar modelos" title="Actualizar modelos">↻</button></div>
         <span class="keyboard-hint"><kbd>Enter</kbd> para enviar</span>
       </div>
     </div>

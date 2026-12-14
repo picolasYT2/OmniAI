@@ -2,7 +2,7 @@ const byId = id => document.getElementById(id);
 const ui = Object.fromEntries([
   'sidebar', 'scrim', 'menu', 'new-chat', 'search', 'history', 'chat-title', 'model',
   'viewport', 'welcome', 'messages', 'feedback', 'notice', 'retry', 'composer',
-  'input', 'send', 'stop', 'catalog-status', 'announcement',
+  'input', 'send', 'stop', 'catalog-status', 'announcement', 'refresh-models',
 ].map(id => [id, byId(id)]));
 
 const storageKey = 'vertice-playground-chats-v1';
@@ -14,7 +14,9 @@ const names = new Map([
 const modelName = id => names.get(id) ?? id;
 const mobile = matchMedia('(max-width: 720px)');
 const chats = loadChats();
-let active = chats.at(0) ?? newConversation();
+const linkedModel = new URLSearchParams(location.search).get('model');
+let requestedModel = linkedModel && names.has(linkedModel) ? linkedModel : '';
+let active = requestedModel ? newConversation(requestedModel) : chats.at(0) ?? newConversation();
 let models = [];
 let job;
 let loadingCatalog = false;
@@ -190,6 +192,7 @@ function setDrawer(open, returnFocus = true) {
 function openConversation(chat) {
   if (chat !== active) job?.controller.abort();
   active = chat;
+  requestedModel = '';
   ui.input.value = '';
   resizeInput();
   setDrawer(false, document.body.classList.contains('drawer-open'));
@@ -201,7 +204,15 @@ function openConversation(chat) {
 }
 
 function syncModel() {
-  ui.model.value = models.includes(active.model) ? active.model : models[0] ?? '';
+  ui.model.querySelector('option[value=""]')?.remove();
+  const preferred = requestedModel || active.model;
+  if (requestedModel && !models.includes(requestedModel)) {
+    ui.model.prepend(new Option(modelName(requestedModel) + ' · sin conexión', ''));
+    ui.model.value = '';
+    return;
+  }
+  ui.model.value = models.includes(preferred) ? preferred : models[0] ?? '';
+  if (requestedModel && ui.model.value === requestedModel) requestedModel = '';
   if (ui.model.value) active.model = ui.model.value;
 }
 
@@ -210,6 +221,7 @@ function updateControls() {
   ui.send.hidden = generating;
   ui.stop.hidden = !generating;
   ui.model.disabled = !models.length || generating;
+  ui['refresh-models'].disabled = loadingCatalog || Boolean(job);
   ui.send.disabled = Boolean(job) || !ui.model.value || !ui.input.value.trim();
 }
 
@@ -221,19 +233,23 @@ function resizeInput() {
 async function loadCatalog() {
   if (loadingCatalog) return;
   loadingCatalog = true;
+  updateControls();
   setNotice('');
   try {
     const result = await fetch('/v1/models', { signal: AbortSignal.timeout(60_000) });
     const data = await result.json();
     if (!result.ok || !Array.isArray(data?.data)) throw new Error(data?.error?.message);
-    models = [...new Set(data.data.map(row => row?.id).filter(id => typeof id === 'string' && id))];
-    if (!models.length) throw new Error();
+    const available = [...new Set(data.data.map(row => row?.id).filter(id => typeof id === 'string' && id))];
+    if (!available.length) throw new Error();
+    models = available;
     ui.model.replaceChildren(...models.map(id => new Option(modelName(id), id)));
     syncModel();
     ui['catalog-status'].textContent = models.length === 1 ? '1 modelo en el catálogo' : models.length + ' modelos en el catálogo';
   } catch (error) {
-    ui.model.replaceChildren(new Option('Sin modelos', ''));
-    ui['catalog-status'].textContent = 'Catálogo no disponible';
+    if (!models.length) {
+      ui.model.replaceChildren(new Option('Sin modelos', ''));
+      ui['catalog-status'].textContent = 'Catálogo no disponible';
+    }
     setNotice(error.message || 'No hay modelos disponibles en este momento.', loadCatalog);
   } finally {
     loadingCatalog = false;
@@ -352,7 +368,15 @@ ui.input.addEventListener('keydown', event => {
     if (!ui.send.disabled && !ui.send.hidden) ui.composer.requestSubmit();
   }
 });
-ui.model.addEventListener('change', () => { active.model = ui.model.value; persist(); updateControls(); });
+ui.model.addEventListener('change', () => {
+  if (!ui.model.value) return;
+  requestedModel = '';
+  ui.model.querySelector('option[value=""]')?.remove();
+  active.model = ui.model.value;
+  persist();
+  updateControls();
+});
+ui['refresh-models'].addEventListener('click', loadCatalog);
 ui.stop.addEventListener('click', () => job?.controller.abort());
 ui.retry.addEventListener('click', () => retryAction?.());
 ui.search.addEventListener('input', renderHistory);

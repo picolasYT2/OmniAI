@@ -106,6 +106,9 @@ kbd { color: var(--muted); font: 11px ui-monospace, monospace; border: 1px solid
 .stop span { width: 11px; height: 11px; background: currentColor; border-radius: 2px; }
 .composer-meta { display: flex; align-items: center; justify-content: space-between; margin: 10px 4px 0; font-size: 11px; color: var(--muted); gap: 8px; min-height: 18px; }
 .composer-meta kbd { font-size: 10px; }
+.catalog-controls { display: flex; align-items: center; gap: 6px; }
+.catalog-controls button { width: 26px; height: 26px; border-radius: 6px; border: 0; color: var(--muted); background: transparent; font-size: 17px; line-height: 1; }
+.catalog-controls button:hover:not(:disabled) { color: var(--accent); background: var(--panel); }
 .feedback { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 12px; margin-bottom: 9px; border: 1px solid #635141; border-radius: 10px; background: #2b231d; color: #f5dbbf; font-size: 13px; }
 .feedback p { margin: 0; }
 .feedback button { border: 0; padding: 8px 0; color: #f5dbbf; text-decoration: underline; background: transparent; }

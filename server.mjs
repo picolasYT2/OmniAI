@@ -8,6 +8,11 @@ const CATALOG_TTL_MS = 30_000;
 const GPT_ALIAS = 'gpt6';
 const GPT_MODEL = 'gpt-6';
 const playgroundAssets = new Map(await Promise.all([
+  ['/home', 'home.html', 'text/html'],
+  ['/home.css', 'home.css', 'text/css'],
+  ['/home.mjs', 'home.mjs', 'text/javascript'],
+  ['/archivo.woff2', 'archivo.woff2', 'font/woff2'],
+  ['/inter.woff2', 'inter.woff2', 'font/woff2'],
   ['/playground', 'playground.html', 'text/html'],
   ['/playground.css', 'playground.css', 'text/css'],
   ['/playground.mjs', 'playground.mjs', 'text/javascript'],
@@ -224,12 +229,12 @@ const config = readConfig(process.env);
 const server = createServer(async (req, res) => {
   try {
     const path = new URL(req.url, 'http://localhost').pathname;
-    const assetPath = path === '/' && req.headers.accept?.includes('text/html') ? '/playground' : path;
+    const assetPath = path === '/' && req.headers.accept?.includes('text/html') ? '/home' : path;
     const asset = playgroundAssets.get(assetPath === '/playground/' ? '/playground' : assetPath);
     if (path === '/') res.setHeader('vary', 'Accept');
     if ((req.method === 'GET' || req.method === 'HEAD') && asset) {
       res.writeHead(200, {
-        'content-type': asset.type + '; charset=utf-8',
+        'content-type': asset.type.startsWith('text/') ? asset.type + '; charset=utf-8' : asset.type,
         'content-length': asset.content.length,
         'cache-control': 'no-cache',
         'content-security-policy': "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
