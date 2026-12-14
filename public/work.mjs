@@ -1,10 +1,10 @@
-import { parseAnswer, renderMarkdown } from './chat-format.mjs';
+import { inWork, messageRow, refreshChatView, resizeInput, setDrawer, updateControls } from './playground.mjs';
 
 const byId = id => document.getElementById(id);
 const ui = Object.fromEntries([
-  'mode-chat','mode-work','work-view','viewport','chat-composer-zone','work-task','work-title','work-status',
-  'work-prompt','work-events','work-answer','work-files','work-artifacts','work-zip','work-new','work-spaces',
-  'work-form','work-input','work-input-label','work-uploads','work-submit','work-error','work-selected','model',
+  'mode-chat', 'mode-work', 'work-view', 'viewport', 'work-welcome', 'work-messages', 'work-spaces',
+  'composer', 'input', 'send', 'stop', 'work-uploads', 'work-attach', 'work-error', 'work-selected',
+  'model', 'history', 'history-title', 'search', 'new-chat', 'new-label', 'chat-title',
 ].map(id => [id, byId(id)]));
 const ownerKey = 'vertice-work-access-v1';
 const recentKey = 'vertice-work-recent-v1';
@@ -25,6 +25,10 @@ let pollTimer;
 let busy = false;
 let lastSpaceList = [];
 let loadNumber = 0;
+let rendered;
+let loadFailed = false;
+let workDraft = '';
+let chatDraft = '';
 
 function make(tag, text, css) {
   const node = document.createElement(tag);
@@ -55,27 +59,31 @@ async function request(path = '', options = {}, binary = false) {
 }
 
 function errorText(message = '') {
-  ui['work-error'].hidden = !message;
+  ui['work-error'].hidden = !message || !inWork();
   ui['work-error'].textContent = message;
 }
 
-function consentToContinue() {
-  const waiting = pending(active?.state);
-  ui['work-input'].disabled = waiting || busy;
+function updateWorkControls() {
+  if (!inWork()) return;
+  const waiting = pending(active?.state) || Boolean(selected && !active && !loadFailed);
   ui['work-uploads'].disabled = waiting || busy;
-  ui['work-submit'].disabled = waiting || busy;
-  ui['work-input-label'].textContent = active ? 'Continuar en este espacio' : '¿Qué necesitás que haga?';
-  ui['work-submit'].textContent = waiting ? 'Tarea en curso' : active ? 'Continuar tarea ↗' : 'Iniciar tarea ↗';
+  ui.send.hidden = false;
+  ui.stop.hidden = true;
+  ui.send.disabled = waiting || busy || !ui.model.value || !ui.input.value.trim();
+  ui.input.placeholder = waiting ? 'Podés preparar tu próximo mensaje…' : 'Escribí tu mensaje…';
 }
 
 function renderSpaces() {
+  const search = ui.search.value.trim().toLocaleLowerCase('es');
+  const visible = lastSpaceList.filter(item => item.title.toLocaleLowerCase('es').includes(search));
   const space = ui['work-spaces'];
-  if (!lastSpaceList.length) {
-    space.replaceChildren(make('p', 'Todavía no hay espacios.', 'work-subtle'));
+  if (!visible.length) {
+    space.replaceChildren(make('p', search ? 'No hay coincidencias.' : 'Todavía no hay espacios.', 'history-empty'));
     return;
   }
-  space.replaceChildren(...lastSpaceList.map(item => {
-    const button = make('button', item.title);
+  space.replaceChildren(...visible.map(item => {
+    const button = make('button');
+    button.append(make('span', '◌', 'history-icon'), make('span', item.title));
     button.type = 'button';
     button.title = item.title;
     if (item.id === selected) button.setAttribute('aria-current', 'true');
@@ -101,24 +109,51 @@ async function download(path) {
 }
 
 function renderTask() {
-  ui['work-task'].hidden = !active;
-  consentToContinue();
-  if (!active) return;
-  ui['work-title'].textContent = active.title;
-  ui['work-status'].textContent = states[active.state] ?? active.state;
-  ui['work-prompt'].textContent = active.prompt;
-  ui['work-events'].replaceChildren(...active.events.map(text => make('li', text)));
-  ui['work-answer'].hidden = !active.answer;
-  ui['work-answer'].innerHTML = active.answer ? renderMarkdown(parseAnswer(active.answer, false).text) : '';
-  ui['work-artifacts'].hidden = !active.files.length;
-  ui['work-files'].replaceChildren(...active.files.map(file => {
-    const row = make('li');
-    const button = make('button', '↓ ' + file.path);
-    button.type = 'button';
-    button.addEventListener('click', () => download(file.path));
-    row.append(button);
-    return row;
-  }));
+  updateWorkControls();
+  ui['work-welcome'].hidden = Boolean(active);
+  ui['work-messages'].hidden = !active;
+  if (inWork()) ui['chat-title'].textContent = active?.title ?? 'Nuevo espacio';
+  const snapshot = JSON.stringify(active);
+  if (rendered === snapshot) return;
+  rendered = snapshot;
+  const viewport = ui['work-view'];
+  const follow = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 110;
+  const rows = [];
+  if (active) {
+    const turns = [...(active.history ?? []), active];
+    for (const turn of turns) {
+      const current = turn === active;
+      rows.push(messageRow({ role: 'user', content: turn.prompt }, false));
+      const waiting = pending(turn.state);
+      const answer = messageRow({
+        role: 'assistant', content: turn.answer || (waiting ? '' : states[turn.state] ?? 'Sin respuesta'), model: turn.model,
+      }, waiting);
+      if (current || turn.state !== 'completed') {
+        const activity = make('details', undefined, 'work-activity');
+        activity.append(make('summary', states[turn.state] ?? 'Actividad'));
+        const events = make('ol');
+        events.append(...turn.events.map(event => make('li', event)));
+        activity.append(events);
+        answer.append(activity);
+      }
+      if (current && active.files.length) {
+        const files = make('div', undefined, 'work-downloads');
+        const zip = make('button', 'Descargar ZIP');
+        zip.type = 'button';
+        zip.addEventListener('click', () => download());
+        files.append(...active.files.map(file => {
+          const button = make('button', '↓ ' + file.path);
+          button.type = 'button';
+          button.addEventListener('click', () => download(file.path));
+          return button;
+        }), zip);
+        answer.append(files);
+      }
+      rows.push(answer);
+    }
+  }
+  ui['work-messages'].replaceChildren(...rows);
+  if (follow) viewport.scrollTop = viewport.scrollHeight;
 }
 
 function schedule() {
@@ -137,6 +172,7 @@ async function refresh() {
     let item;
     if (id && data.some(space => space.id === id)) item = await request('/' + id);
     if (tokenNumber !== loadNumber) return;
+    loadFailed = false;
     lastSpaceList = data;
     if (selected && !item) {
       if (active?.id === id) errorText('El espacio ya no está disponible en el servidor.');
@@ -147,7 +183,11 @@ async function refresh() {
     renderSpaces();
     renderTask();
   } catch (error) {
-    if (tokenNumber === loadNumber) errorText(error.message);
+    if (tokenNumber === loadNumber) {
+      loadFailed = true;
+      errorText(error.message);
+      updateWorkControls();
+    }
   } finally {
     if (tokenNumber === loadNumber) schedule();
   }
@@ -157,6 +197,8 @@ function choose(id) {
   if (busy) return;
   selected = id;
   active = undefined;
+  loadFailed = false;
+  setDrawer(false);
   save(recentKey, id);
   errorText();
   renderSpaces();
@@ -166,41 +208,75 @@ function choose(id) {
 
 function changeMode(mode) {
   const work = mode === 'work';
+  if (work !== inWork()) {
+    if (work) chatDraft = ui.input.value;
+    else workDraft = ui.input.value;
+    ui.input.value = work ? workDraft : chatDraft;
+  }
+  document.body.dataset.mode = mode;
+  ui.input.maxLength = work ? 12000 : 24000;
   ui['mode-chat'].setAttribute('aria-pressed', String(!work));
   ui['mode-work'].setAttribute('aria-pressed', String(work));
   ui.viewport.hidden = work;
-  ui['chat-composer-zone'].hidden = work;
+  ui.history.hidden = work;
+  ui['work-spaces'].hidden = !work;
+  ui['history-title'].textContent = work ? 'Espacios' : 'Conversaciones';
+  ui['new-label'].textContent = work ? 'Nuevo espacio' : 'Nuevo chat';
+  ui.search.placeholder = work ? 'Buscar espacios' : 'Buscar chats';
+  ui.search.setAttribute('aria-label', ui.search.placeholder);
   ui['work-view'].hidden = !work;
+  ui['work-attach'].hidden = !work;
+  ui['work-selected'].hidden = !work || !ui['work-uploads'].files.length;
+  ui['work-error'].hidden = !work || !ui['work-error'].textContent;
+  document.querySelector('.suggestions').hidden = work || document.getElementById('welcome').hidden;
   save(modeKey, mode);
-  if (work) void refresh();
-  else schedule();
+  if (work) {
+    renderTask();
+    renderSpaces();
+    void refresh();
+  } else {
+    ui.input.placeholder = 'Escribí tu mensaje…';
+    ui['chat-title'].textContent = chatTitle;
+    refreshChatView();
+    schedule();
+  }
+  resizeInput();
+  updateControls();
 }
 
+let chatTitle = ui['chat-title'].textContent;
 ui['mode-chat'].addEventListener('click', () => changeMode('chat'));
-ui['mode-work'].addEventListener('click', () => changeMode('work'));
-ui['work-new'].addEventListener('click', () => {
-  if (busy) return;
-  choose(null);
-  ui['work-input'].value = '';
-  ui['work-input'].focus();
+ui['mode-work'].addEventListener('click', () => {
+  if (!inWork()) chatTitle = ui['chat-title'].textContent;
+  changeMode('work');
 });
-ui['work-zip'].addEventListener('click', () => download());
+ui['new-chat'].addEventListener('click', () => {
+  if (!inWork() || busy) return;
+  choose(null);
+  ui.input.value = '';
+  resizeInput();
+  updateWorkControls();
+  ui.input.focus();
+});
+ui.search.addEventListener('input', () => { if (inWork()) renderSpaces(); });
+document.addEventListener('vertice:work-controls', updateWorkControls);
 ui['work-uploads'].addEventListener('change', () => {
   const files = [...ui['work-uploads'].files];
   ui['work-selected'].textContent = files.map(file => file.name).join(', ');
   ui['work-selected'].hidden = !files.length;
 });
-ui['work-form'].addEventListener('submit', async event => {
+ui.composer.addEventListener('submit', async event => {
+  if (!inWork()) return;
   event.preventDefault();
-  const prompt = ui['work-input'].value.trim();
+  const prompt = ui.input.value.trim();
   const model = ui.model.value;
-  if (!prompt || !model || busy || pending(active?.state)) {
+  if (!prompt || !model || busy || pending(active?.state) || (selected && !active && !loadFailed)) {
     if (!model) errorText('Elegí un modelo disponible en el selector.');
-    else if (!prompt) ui['work-input'].focus();
+    else if (!prompt) ui.input.focus();
     return;
   }
   busy = true;
-  consentToContinue();
+  updateWorkControls();
   errorText();
   try {
     const files = [];
@@ -223,16 +299,22 @@ ui['work-form'].addEventListener('submit', async event => {
     });
     selected = active.id;
     save(recentKey, selected);
-    ui['work-input'].value = '';
+    if (inWork() && ui.input.value.trim() === prompt) {
+      ui.input.value = '';
+      resizeInput();
+    } else if (!inWork() && workDraft.trim() === prompt) {
+      workDraft = '';
+    }
     ui['work-uploads'].value = '';
     ui['work-selected'].hidden = true;
     renderTask();
+    ui['work-view'].scrollTop = ui['work-view'].scrollHeight;
     await refresh();
   } catch (error) {
     errorText(error.message);
   } finally {
     busy = false;
-    consentToContinue();
+    updateWorkControls();
     schedule();
   }
 });

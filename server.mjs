@@ -39,10 +39,10 @@ class ApiError extends Error {
 
 function readConfig(env) {
   const providers = new Map();
-  for (const id of ['gpt', 'gemini', 'qwen']) {
+  for (const id of ['gpt', 'gemini', 'qwen', 'notrack']) {
     const prefix = id.toUpperCase();
-    const base = env[prefix + '_BASE_URL']?.trim();
     const key = env[prefix + '_API_KEY']?.trim();
+    const base = id === 'notrack' ? (key ? 'https://api.notrack.ai/v1' : '') : env[prefix + '_BASE_URL']?.trim();
     const filter = env[prefix + '_MODELS']?.split(',').map(value => value.trim()).filter(Boolean);
     if (!base) {
       providers.set(id, { id, enabled: false });
@@ -54,7 +54,8 @@ function readConfig(env) {
     }
     providers.set(id, {
       id, enabled: true, url, key,
-      allowedModels: id === 'gpt' ? new Set([GPT_MODEL]) : filter?.length ? new Set(filter) : null,
+      allowedModels: id === 'gpt' ? new Set([GPT_MODEL]) :
+        id === 'notrack' ? new Set(['notrack-uncensored']) : filter?.length ? new Set(filter) : null,
       alias: id === 'qwen' && filter?.length === 1 && env.QWEN_ALIAS?.trim()
         ? { id: env.QWEN_ALIAS.trim(), upstreamId: filter[0] } : null,
     });
@@ -70,6 +71,12 @@ function readConfig(env) {
 
   return {
     providers,
+    geminiVision: {
+      id: 'gemini',
+      url: new URL('https://generativelanguage.googleapis.com/v1beta/openai/'),
+      key: env.GEMINI_VISION_API_KEY?.trim(),
+      model: env.GEMINI_VISION_MODEL?.trim() || 'gemini-flash-latest',
+    },
     host: env.HOST || '127.0.0.1',
     port: readInt('PORT', 8787, 65535),
     catalogTimeout: readInt('CATALOG_TIMEOUT_MS', 15000, 120000),
@@ -192,14 +199,20 @@ async function chat(req, res, config) {
     throw new ApiError(400, 'invalid_request', 'Enviá model, messages y, opcionalmente, stream como booleano.');
   }
   const { provider, model } = resolveModel(config, body.model);
+  const imageInput = body.messages.some(message => Array.isArray(message.content) &&
+    message.content.some(part => part?.type === 'image_url'));
+  if (imageInput && provider.id !== 'gemini') {
+    throw new ApiError(400, 'image_model_unsupported', 'Seleccioná Gemini para enviar una imagen.');
+  }
+  const vision = imageInput && config.geminiVision.key ? config.geminiVision : undefined;
   const timeout = AbortSignal.timeout(config.chatTimeout);
   const client = new AbortController();
   const abort = () => { if (!res.writableFinished) client.abort(); };
   res.once('close', abort);
   if (res.destroyed) client.abort();
   try {
-    const response = await callProvider(provider, 'chat/completions', AbortSignal.any([timeout, client.signal]), {
-      ...body, model, stream: body.stream ?? false,
+    const response = await callProvider(vision ?? provider, 'chat/completions', AbortSignal.any([timeout, client.signal]), {
+      ...body, model: vision?.model ?? model, stream: body.stream ?? false,
     });
     if (body.stream) {
       if (!response.body || !/^text\/event-stream(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')) {
@@ -231,6 +244,9 @@ async function chat(req, res, config) {
   } catch (error) {
     if (client.signal.aborted || res.destroyed) return;
     if (timeout.aborted) throw new ApiError(504, 'provider_timeout', provider.id + ' superó el tiempo de espera.');
+    if (imageInput && !vision && error instanceof ApiError && error.code === 'provider_error') {
+      throw new ApiError(502, 'gemini_image_unavailable', 'Gemini invitado no pudo procesar la imagen. Podés reintentar o enviar un mensaje de texto.');
+    }
     if (error instanceof ApiError) throw error;
     throw new ApiError(502, 'provider_error', 'Falló la conexión o la respuesta de ' + provider.id + '.');
   } finally {
@@ -277,7 +293,7 @@ const server = createServer(async (req, res) => {
         'content-type': asset.type.startsWith('text/') ? asset.type + '; charset=utf-8' : asset.type,
         'content-length': asset.content.length,
         'cache-control': 'no-cache',
-        'content-security-policy': "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+        'content-security-policy': "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
         'x-content-type-options': 'nosniff',
       });
       res.end(req.method === 'HEAD' ? undefined : asset.content);

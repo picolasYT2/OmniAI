@@ -5,6 +5,7 @@ const ui = Object.fromEntries([
   'sidebar', 'scrim', 'menu', 'new-chat', 'search', 'history', 'chat-title', 'model',
   'viewport', 'welcome', 'messages', 'feedback', 'notice', 'retry', 'composer',
   'input', 'send', 'stop', 'catalog-status', 'announcement', 'refresh-models',
+  'image-button', 'image-file', 'image-preview', 'image-thumbnail', 'image-remove',
   'model-picker', 'model-trigger', 'model-logo', 'model-label', 'model-menu',
 ].map(id => [id, byId(id)]));
 
@@ -13,6 +14,7 @@ const names = new Map([
   ['gpt6', 'GPT‑6'],
   ['gemini/gemini-auto', 'Gemini'],
   ['qwen/qwen3', 'Qwen3'],
+  ['notrack/notrack-uncensored', 'NoTrack'],
 ]);
 const modelName = id => names.get(id) ?? id;
 const mobile = matchMedia('(max-width: 720px)');
@@ -25,6 +27,13 @@ let job;
 let loadingCatalog = false;
 let retryAction;
 let streamingRow;
+let attachment;
+let imageLoading = false;
+let imageSelection = 0;
+export const inWork = () => document.body.dataset.mode === 'work';
+const supportsImage = () => !inWork() && ui.model.value.startsWith('gemini/');
+const validImage = value => typeof value === 'string' && value.startsWith('data:image/jpeg;base64,');
+
 
 function loadChats() {
   try {
@@ -66,7 +75,8 @@ function remember(chat) {
   persist();
 }
 
-function renderHistory() {
+export function renderHistory() {
+  if (inWork()) return;
   const search = ui.search.value.trim().toLocaleLowerCase('es');
   const visible = chats.filter(chat => chat.title.toLocaleLowerCase('es').includes(search));
   ui.history.replaceChildren();
@@ -112,6 +122,12 @@ function updateMessage(node, message, live) {
   node.dataset.streaming = String(live);
   if (message.role === 'user') {
     body.textContent = message.content;
+    if (validImage(message.image)) {
+      const img = element('img', 'message-image');
+      img.src = message.image;
+      img.alt = 'Imagen adjunta';
+      body.prepend(img);
+    }
     return;
   }
   const { text, groups } = parseAnswer(message.content, live);
@@ -146,7 +162,7 @@ function updateMessage(node, message, live) {
   node.querySelector('.copy-button').hidden = live || !text;
 }
 
-function messageRow(message, live) {
+export function messageRow(message, live) {
   const node = element('article', 'message ' + message.role);
   node.setAttribute('aria-label', message.role === 'user' ? 'Tu mensaje' : modelName(message.model));
   if (message.role === 'assistant') {
@@ -189,7 +205,7 @@ function nearBottom() {
 function renderMessages() {
   ui['chat-title'].textContent = active.title;
   ui.welcome.hidden = active.messages.length > 0;
-  document.querySelector('.suggestions').hidden = ui.welcome.hidden;
+  document.querySelector('.suggestions').hidden = inWork() || ui.welcome.hidden;
   ui.messages.hidden = !active.messages.length;
   streamingRow = undefined;
   const rows = active.messages.map(message => {
@@ -202,14 +218,14 @@ function renderMessages() {
   scrollDown();
 }
 
-function setNotice(message, retry) {
+export function setNotice(message, retry) {
   retryAction = retry;
   ui.feedback.hidden = !message;
   ui.notice.textContent = message;
   ui.retry.hidden = !retry;
 }
 
-function setDrawer(open, returnFocus = true) {
+export function setDrawer(open, returnFocus = true) {
   const visible = mobile.matches && open;
   document.body.classList.toggle('drawer-open', visible);
   ui.sidebar.inert = mobile.matches && !visible;
@@ -225,6 +241,7 @@ function openConversation(chat) {
   active = chat;
   requestedModel = '';
   ui.input.value = '';
+  clearImage();
   resizeInput();
   setDrawer(false, document.body.classList.contains('drawer-open'));
   setNotice('');
@@ -277,7 +294,15 @@ function updateModelPicker() {
   }
 }
 
-function updateControls() {
+export function updateControls() {
+  ui['image-button'].hidden = !supportsImage();
+  ui['image-preview'].hidden = !supportsImage() || !attachment;
+  ui['image-file'].disabled = Boolean(job);
+  if (inWork()) {
+    ui.model.disabled = !models.length;
+    document.dispatchEvent(new Event('vertice:work-controls'));
+    return;
+  }
   const generating = Boolean(job && job.chat === active);
   ui.send.hidden = generating;
   ui.stop.hidden = !generating;
@@ -285,10 +310,10 @@ function updateControls() {
   ui['model-trigger'].setAttribute('aria-disabled', String(ui.model.disabled));
   if (ui.model.disabled) ui['model-picker'].open = false;
   ui['refresh-models'].disabled = loadingCatalog || Boolean(job);
-  ui.send.disabled = Boolean(job) || !ui.model.value || !ui.input.value.trim();
+  ui.send.disabled = Boolean(job) || imageLoading || !ui.model.value || (!ui.input.value.trim() && !(supportsImage() && attachment));
 }
 
-function resizeInput() {
+export function resizeInput() {
   ui.input.style.height = 'auto';
   ui.input.style.height = Math.min(ui.input.scrollHeight, 136) + 'px';
 }
@@ -364,8 +389,13 @@ async function consumeStream(response, onText) {
 async function generate(chat) {
   if (job || !ui.model.value || chat !== active) return;
   const model = ui.model.value;
-  const messages = chat.messages.map(({ role, content }) => ({
-    role, content: role === 'assistant' ? parseAnswer(content, false).text : content,
+  const latestImage = model.startsWith('gemini/') ? chat.messages.findLast(message => message.role === 'user' && validImage(message.image)) : undefined;
+  const messages = chat.messages.map(message => ({
+    role: message.role,
+    content: message === latestImage ? [
+      { type: 'text', text: message.content || 'Describí la imagen.' },
+      { type: 'image_url', image_url: { url: message.image } },
+    ] : message.role === 'assistant' ? parseAnswer(message.content, false).text : message.content,
   })).filter(message => message.content);
   const answer = { role: 'assistant', content: '', model };
   const controller = new AbortController();
@@ -421,12 +451,80 @@ async function generate(chat) {
   }
 }
 
+function clearImage() {
+  imageSelection++;
+  attachment = undefined;
+  imageLoading = false;
+  ui['image-file'].value = '';
+  ui['image-thumbnail'].removeAttribute('src');
+  updateControls();
+}
+
+async function compressImage(file) {
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 15 * 1024 * 1024) {
+    throw new Error('Elegí una imagen JPG, PNG o WebP de hasta 15 MB.');
+  }
+  const bitmap = await createImageBitmap(file);
+  try {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { alpha: false });
+    for (const limit of [1440, 1080, 720, 480]) {
+      const scale = Math.min(1, limit / Math.max(bitmap.width, bitmap.height));
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const result = canvas.toDataURL('image/jpeg', 0.82);
+      if (validImage(result) && result.length <= 480_000) return result;
+    }
+    throw new Error('La imagen es demasiado grande.');
+  } finally {
+    bitmap.close();
+  }
+}
+
+ui['image-file'].addEventListener('change', async () => {
+  const file = ui['image-file'].files[0];
+  if (!file) return;
+  clearImage();
+  const selection = imageSelection;
+  imageLoading = true;
+  updateControls();
+  setNotice('');
+  try {
+    const data = await compressImage(file);
+    if (selection !== imageSelection) return;
+    attachment = data;
+    ui['image-thumbnail'].src = data;
+  } catch (error) {
+    if (selection === imageSelection) setNotice(error.message || 'No se pudo leer la imagen.');
+  } finally {
+    if (selection === imageSelection) {
+      imageLoading = false;
+      updateControls();
+    }
+  }
+});
+ui['image-remove'].addEventListener('click', clearImage);
+export function refreshChatView() {
+  renderHistory();
+  const follow = nearBottom();
+  document.querySelector('.suggestions').hidden = ui.welcome.hidden;
+  if (follow) scrollDown();
+  updateControls();
+  updateModelPicker();
+}
+
 ui.composer.addEventListener('submit', event => {
   event.preventDefault();
+  if (inWork()) return;
   const content = ui.input.value.trim();
-  if (!content || !ui.model.value || job) return;
-  if (!active.messages.length) active.title = content.replace(/\s+/g, ' ').slice(0, 65);
-  active.messages.push({ role: 'user', content });
+  const image = supportsImage() ? attachment : undefined;
+  if ((!content && !image) || !ui.model.value || job || imageLoading) return;
+  if (!active.messages.length) active.title = content.replace(/\s+/g, ' ').slice(0, 65) || 'Imagen adjunta';
+  active.messages.push({ role: 'user', content, ...(image ? { image } : {}) });
+  clearImage();
   remember(active);
   renderHistory();
   ui.input.value = '';
@@ -444,7 +542,7 @@ ui.model.addEventListener('change', () => {
   if (!ui.model.value) return;
   requestedModel = '';
   ui.model.querySelector('option[value=""]')?.remove();
-  active.model = ui.model.value;
+  if (!inWork()) active.model = ui.model.value;
   persist();
   updateControls();
   updateModelPicker();
@@ -453,7 +551,7 @@ ui['refresh-models'].addEventListener('click', loadCatalog);
 ui.stop.addEventListener('click', () => job?.controller.abort());
 ui.retry.addEventListener('click', () => retryAction?.());
 ui.search.addEventListener('input', renderHistory);
-ui['new-chat'].addEventListener('click', () => openConversation(newConversation(ui.model.value)));
+ui['new-chat'].addEventListener('click', () => { if (!inWork()) openConversation(newConversation(ui.model.value)); });
 ui.menu.addEventListener('click', () => setDrawer(true));
 ui.scrim.addEventListener('click', () => setDrawer(false));
 mobile.addEventListener('change', () => setDrawer(false, false));

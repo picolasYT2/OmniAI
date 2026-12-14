@@ -138,7 +138,11 @@ export async function runAgent({ work, signal, complete, event, putFile }) {
     })();
     return stream;
   };
-  const prompt = work.prompt + '\n\nArchivos actuales: ' +
+  const history = (work.history ?? []).slice(-6).map(({ prompt, answer }) => ({
+    user: prompt.slice(0, 4000), assistant: answer.slice(0, 4000),
+  }));
+  const context = history.length ? 'Conversación anterior como referencia: ' + JSON.stringify(history) + '\n\n' : '';
+  const prompt = context + 'Solicitud actual: ' + work.prompt + '\n\nArchivos actuales: ' +
     (work.files.map(file => file.path).join(', ') || 'ninguno');
   const journey = agentLoop([{ role: 'user', content: prompt, timestamp: Date.now() }],
     { systemPrompt: system, messages: [], tools },

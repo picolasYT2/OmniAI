@@ -202,3 +202,20 @@ kbd { color: var(--muted); font: 11px ui-monospace, monospace; border: 1px solid
   .composer-zone { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
   .sidebar { padding-top: max(23px, env(safe-area-inset-top)); }
 }
+
+.attachment-button {
+  flex: 0 0 40px; height: 40px; display: grid; place-items: center; border: 1px solid var(--border);
+  border-radius: 12px; color: var(--text); cursor: pointer; font-size: 21px; line-height: 1;
+}
+.attachment-button:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.attachment-button:has(input:disabled) { opacity: .45; cursor: default; }
+.attachment-preview {
+  width: fit-content; max-width: 100%; display: flex; gap: 8px; align-items: flex-start;
+  margin: 0 0 8px; border: 1px solid var(--border); border-radius: 12px;
+  padding: 6px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere;
+}
+.attachment-preview img { height: 57px; max-width: 110px; border-radius: 6px; object-fit: contain; }
+.attachment-preview button { color: var(--text); min-width: 30px; min-height: 29px; }
+.message-image { display: block; max-width: min(100%, 300px); max-height: 235px; border-radius: 10px; object-fit: contain; }
+.message-image:not(:only-child) { margin-bottom: .6em; }
+body[data-mode="work"] #feedback { display: none; }

@@ -42,7 +42,7 @@ function putFile(work, path, text) {
 function describe(work, details = false) {
   return {
     id: work.id, title: work.title, model: work.model, state: work.state, updatedAt: work.updatedAt,
-    ...(details ? { prompt: work.prompt, events: work.events, answer: work.answer,
+    ...(details ? { prompt: work.prompt, events: work.events, answer: work.answer, history: work.history ?? [],
       files: work.files.map(file => ({ path: file.path, size: Buffer.byteLength(file.text) })) } : {}),
   };
 }
@@ -136,6 +136,10 @@ export function createWorkService({ dbPath, complete, hasModel }) {
       throw new WorkError(400, 'invalid_work_files', error.message);
     }
     item.title ||= body.prompt.trim().replace(/\s+/g, ' ').slice(0, 72);
+    if (item.prompt) {
+      const { prompt, answer, model, state, events } = item;
+      item.history = [...(item.history ?? []), { prompt, answer, model, state, events }].slice(-30);
+    }
     item.model = body.model;
     item.prompt = body.prompt.trim();
     item.answer = '';

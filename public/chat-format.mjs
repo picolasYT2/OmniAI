@@ -4,8 +4,11 @@ const markdown = new MarkdownIt({ html: false, breaks: true });
 // Images in a model answer stay as text. They never contact a third-party host.
 markdown.renderer.rules.image = (tokens, index) => markdown.utils.escapeHtml(tokens[index].content);
 
-const protocol = /(`+[^\n`]+`+)|(<\/?ElicitationsGroup\b(?:[^"'<>]|"[^"]*"|'[^']*')*>|<Elicitation\b(?:[^"'<>]|"[^"]*"|'[^']*')*>)/gi;
-const partialTag = /<\/?(?:ElicitationsGroup|Elicitation)\b(?:[^"'<>]|"[^"]*"|'[^']*')*(?:"[^"]*|'[^']*)?$/i;
+const providerTags = ['ElicitationsGroup', 'Elicitation', 'FollowUp', 'Image'];
+const tags = providerTags.join('|');
+const attributesPattern = String.raw`(?:[^"'<>]|"[^"]*"|'[^']*')*`;
+const protocol = new RegExp(String.raw`(` + '`+[^\n`]+`+' + String.raw`)|(<\/?(?:${tags})\b${attributesPattern}>)`, 'gi');
+const partialTag = new RegExp(String.raw`<\/?(?:${tags})\b${attributesPattern}(?:"[^"]*|'[^']*)?$`, 'i');
 const prefix = /<\/?([a-z]*)$/i;
 
 function attributes(tag) {
@@ -31,7 +34,7 @@ export function parseAnswer(source, live) {
       } else if (/^<ElicitationsGroup/i.test(tag)) {
         group = { title: attributes(tag).message, choices: [] };
         groups.push(group);
-      } else {
+      } else if (!/^<\/?Image\b/i.test(tag)) {
         const { label, query } = attributes(tag);
         if (label && query) {
           if (!group) {
@@ -47,7 +50,7 @@ export function parseAnswer(source, live) {
     const unfinished = cleaned.match(partialTag);
     if (unfinished) cleaned = cleaned.slice(0, unfinished.index);
     const starting = live && cleaned.match(prefix);
-    if (starting && 'elicitationsgroup'.startsWith(starting[1].toLowerCase())) {
+    if (starting && providerTags.some(tag => tag.toLowerCase().startsWith(starting[1].toLowerCase()))) {
       cleaned = cleaned.slice(0, starting.index);
     }
     text += cleaned;

@@ -53,3 +53,14 @@ El comando `npm run smoke` ya lee el archivo `.env`. Podés verificar un modelo 
 `render.yaml` define un Web Service en el plan **Free** para la pasarela. Los tres proxies tienen que estar accesibles desde Render, en servicios accesibles por HTTP. En Render, `127.0.0.1` apunta a la propia instancia. Configurá las URLs completas con `/v1` y las claves de los proxies en **Environment**. Si un proveedor queda sin URL, `/v1/providers` lo indica como `disabled`.
 
 Para probar el despliegue con los proxies ya configurados, ejecutá `VERTICE_URL=https://tu-servicio.onrender.com npm run smoke`.
+
+### Imágenes de Gemini y NoTrack
+
+El Playground admite JPG, PNG y WebP en Gemini. La API recibe una parte
+`image_url` junto al texto. Si el proveedor invitado rechaza imágenes,
+`GEMINI_VISION_API_KEY` habilita la ruta oficial de Gemini solo para solicitudes
+con imágenes. Con `GEMINI_VISION_MODEL` se puede elegir el modelo de esa ruta.
+
+`NOTRACK_API_KEY` habilita `notrack/notrack-uncensored` mediante la API oficial
+de NoTrack. Configurala solo en un despliegue que cumpla sus condiciones de
+acceso. Sin la clave, NoTrack no figura en el catálogo.
