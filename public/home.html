@@ -16,6 +16,7 @@
     <div class="nav-links">
       <a href="#modelos">Modelos</a>
       <a href="#api">API</a>
+      <a href="#opencode">OpenCode</a>
     </div>
     <a class="nav-chat" href="/playground">Abrir chat <span aria-hidden="true">↗</span></a>
   </nav>
@@ -80,11 +81,32 @@
       <div class="wrap api-grid">
         <div><h2 id="api-title">Integrá <em>Vértice.</em></h2><p>Consultá el catálogo o conectá tu app a la API compatible con OpenAI. Las respuestas de chat también se pueden recibir en streaming.</p><a href="/v1/models" class="secondary">Ver modelos disponibles ↗</a></div>
         <div class="terminal">
-          <div class="terminal-head"><span>cURL</span><button id="copy-api" type="button" hidden>Copiar</button></div>
+          <div class="terminal-head"><span>cURL</span><button type="button" data-copy="api-example" data-status="copy-status" hidden>Copiar</button></div>
           <pre><code id="api-example">curl https://vertice-api-u7tm.onrender.com/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{"model":"gpt6","messages":[{"role":"user","content":"Hola"}]}'</code></pre>
           <p id="copy-status" class="visually-hidden" aria-live="polite"></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="opencode" class="wrap opencode" aria-labelledby="opencode-title">
+      <div class="api-grid">
+        <div>
+          <h2 id="opencode-title">Usá Vértice en <em>OpenCode.</em></h2>
+          <ol class="opencode-steps">
+            <li><a href="https://opencode.ai/docs/">Instalá OpenCode</a> y abrí una terminal en la carpeta de tu proyecto.</li>
+            <li>Descargá <code>opencode.json</code> y guardalo en esa carpeta. Si ya tenés uno, agregá la entrada <code>vertice</code> dentro de <code>provider</code>.</li>
+            <li>Ejecutá <code>opencode</code>, escribí <code>/models</code> y elegí <strong>Vértice / GPT-6</strong>. Podés conectarte sin clave.</li>
+          </ol>
+          <p>Probalo desde la terminal.</p>
+          <code class="opencode-command">opencode run --model vertice/gpt6 "Explicame este proyecto"</code>
+          <a class="secondary opencode-download" href="/opencode.json" download="opencode.json">Descargar opencode.json ↓</a>
+        </div>
+        <div class="terminal">
+          <div class="terminal-head"><span>opencode.json</span><button type="button" data-copy="opencode-example" data-status="opencode-copy-status" hidden>Copiar</button></div>
+          <pre><code id="opencode-example"><!-- OPENCODE_CONFIG --></code></pre>
+          <p id="opencode-copy-status" class="visually-hidden" aria-live="polite"></p>
         </div>
       </div>
     </section>

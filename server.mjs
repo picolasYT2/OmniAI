@@ -10,9 +10,11 @@ const GPT_ALIAS = 'gpt6';
 const GPT_MODEL = 'gpt-6';
 const NEMOTRON_MODEL = 'nvidia/nemotron-3.5-lightning:free';
 const NEMOTRON_ALIAS = 'nemotron-3.5-lightning';
+const openCodeConfig = await readFile(new URL('./public/opencode.json', import.meta.url), 'utf8');
 const playgroundAssets = new Map(await Promise.all([
   ['/home', 'home.html', 'text/html'],
   ['/home.css', 'home.css', 'text/css'],
+  ['/opencode.json', 'opencode.json', 'application/json'],
   ['/home.mjs', 'home.mjs', 'text/javascript'],
   ['/archivo.woff2', 'archivo.woff2', 'font/woff2'],
   ['/inter.woff2', 'inter.woff2', 'font/woff2'],
@@ -27,9 +29,15 @@ const playgroundAssets = new Map(await Promise.all([
   ['/model-gemini.svg', 'model-gemini.svg', 'image/svg+xml'],
   ['/model-nvidia.svg', 'model-nvidia.svg', 'image/svg+xml'],
   ['/model-qwen.svg', 'model-qwen.svg', 'image/svg+xml'],
-].map(async ([route, file, type]) => [
-  route, { content: await readFile(new URL('./public/' + file, import.meta.url)), type },
-])));
+].map(async ([route, file, type]) => {
+  if (route === '/opencode.json') return [route, { content: Buffer.from(openCodeConfig), type }];
+  let content = await readFile(new URL('./public/' + file, import.meta.url));
+  if (route === '/home') {
+    const escaped = openCodeConfig.trimEnd().replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+    content = Buffer.from(content.toString().replace('<!-- OPENCODE_CONFIG -->', () => escaped));
+  }
+  return [route, { content, type }];
+})));
 
 class ApiError extends Error {
   constructor(status, code, message, headers) {

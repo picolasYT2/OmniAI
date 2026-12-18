@@ -222,19 +222,22 @@ if (!reduced.matches) {
   document.body.classList.add('reveal-enabled');
 }
 
-const copy = document.querySelector('#copy-api');
-const status = document.querySelector('#copy-status');
-if (navigator.clipboard) {
+for (const copy of document.querySelectorAll('[data-copy]')) {
+  const status = document.getElementById(copy.dataset.status);
+  const example = document.getElementById(copy.dataset.copy);
+  if (!navigator.clipboard) continue;
   copy.hidden = false;
+  let reset;
   copy.addEventListener('click', async () => {
+    clearTimeout(reset);
     try {
-      await navigator.clipboard.writeText(document.querySelector('#api-example').textContent.trim());
-      status.textContent = 'Comando copiado.';
+      await navigator.clipboard.writeText(example.textContent.trim());
+      status.textContent = 'Copiado al portapapeles.';
       copy.textContent = 'Copiado';
     } catch {
-      status.textContent = 'No se pudo copiar el comando.';
+      status.textContent = 'No se pudo copiar al portapapeles.';
       copy.textContent = 'No se pudo copiar';
     }
-    setTimeout(() => { copy.textContent = 'Copiar'; }, 1800);
+    reset = setTimeout(() => { copy.textContent = 'Copiar'; }, 1800);
   });
 }

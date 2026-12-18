@@ -93,6 +93,13 @@ h2 { font-size: clamp(38px, 5.5vw, 91px); }
 .terminal-head button { border: 1px solid var(--line); border-radius: 7px; padding: 5px 9px; background: #20100e; }
 .terminal-head button:hover { color: var(--hot); }
 .terminal pre { margin: 0; padding: 24px 17px; overflow: auto; color: #ff9c84; font-size: clamp(11px, 1.2vw, 14px); line-height: 1.8; }
+.opencode { padding-block: clamp(68px, 11vw, 145px); scroll-margin-top: 70px; }
+.opencode .api-grid { align-items: start; }
+.opencode-steps { display: grid; gap: 12px; padding-left: 1.3em; margin: 24px 0; color: var(--muted); }
+.opencode-steps li::marker { color: var(--hot); }
+.opencode-steps a { color: var(--paper); text-decoration: underline; }
+.opencode-command { display: block; color: #ff9c84; overflow-wrap: anywhere; font-size: 13px; }
+.opencode-download { margin-top: 22px; }
 .closing { position: relative; display: grid; min-height: min(83svh,750px); place-items: center; overflow: hidden; isolation: isolate; text-align: center; }
 .closing-content { padding: 78px 16px; text-shadow: 0 3px 34px #000; }
 .closing-content .cta { margin-top: 24px; }
