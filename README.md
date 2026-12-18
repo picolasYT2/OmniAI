@@ -64,10 +64,12 @@ con una parte `image_url` reciben HTTP 400.
 de NoTrack. Configurala solo en un despliegue que cumpla sus condiciones de
 acceso. Sin la clave, NoTrack no figura en el catálogo.
 
-### Kimi
+### DeepSeek Web
 
-`MOONSHOT_API_KEY` activa `kimi/kimi-k3.1-pro` mediante la API pública de
-Moonshot en `https://api.moonshot.ai/v1`. Usá una clave del [panel de
-Kimi](https://platform.kimi.ai/). Cuando el proveedor anuncia el modelo,
-Vértice lo lista en `/v1/models` y en su selector público. Las solicitudes
-se facturan a la cuenta de Moonshot de la clave configurada.
+Configurá `DEEPSEEK_BASE_URL` con la URL HTTPS de tu instancia de [ds2api](https://github.com/CJackHwang/ds2api)
+terminada en `/v1` y guardá el `userToken` como secreto `DEEPSEEK_USER_TOKEN`.
+Vértice envía el token como Bearer al proxy. Para que ds2api use Direct Token,
+el token debe quedar fuera de la lista `config.keys` de ds2api.
+
+El catálogo incorpora `deepseek/deepseek-v4-flash-nothinking` después de que
+el modelo aparece en ds2api y su primera respuesta supera una prueba de texto.
