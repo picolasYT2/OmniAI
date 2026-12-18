@@ -63,3 +63,11 @@ con una parte `image_url` reciben HTTP 400.
 `NOTRACK_API_KEY` habilita `notrack/notrack-uncensored` mediante la API oficial
 de NoTrack. Configurala solo en un despliegue que cumpla sus condiciones de
 acceso. Sin la clave, NoTrack no figura en el catálogo.
+
+### Kimi
+
+`MOONSHOT_API_KEY` activa `kimi/kimi-k3.1-pro` mediante la API pública de
+Moonshot en `https://api.moonshot.ai/v1`. Usá una clave del [panel de
+Kimi](https://platform.kimi.ai/). Cuando el proveedor anuncia el modelo,
+Vértice lo lista en `/v1/models` y en su selector público. Las solicitudes
+se facturan a la cuenta de Moonshot de la clave configurada.

@@ -11,6 +11,7 @@ const GPT_ALIAS = 'gpt6';
 const GPT_MODEL = 'gpt-6';
 const NEMOTRON_MODEL = 'nvidia/nemotron-3.5-lightning:free';
 const NEMOTRON_ALIAS = 'nemotron-3.5-lightning';
+const KIMI_MODEL = 'kimi-k3.1-pro';
 const openCodeConfig = await readFile(new URL('./public/opencode.json', import.meta.url), 'utf8');
 const playgroundAssets = new Map(await Promise.all([
   ['/home', 'home.html', 'text/html'],
@@ -51,10 +52,11 @@ class ApiError extends Error {
 
 function readConfig(env) {
   const providers = new Map();
-  for (const id of ['gpt', 'gemini', 'qwen', 'nvidia', 'notrack']) {
+  for (const id of ['gpt', 'gemini', 'qwen', 'nvidia', 'notrack', 'kimi']) {
     const prefix = id.toUpperCase();
-    const key = env[prefix + '_API_KEY']?.trim();
+    const key = (id === 'kimi' ? env.MOONSHOT_API_KEY : env[prefix + '_API_KEY'])?.trim();
     const base = id === 'notrack' ? (key ? 'https://api.notrack.ai/v1' : '') :
+      id === 'kimi' ? (key ? 'https://api.moonshot.ai/v1' : '') :
       id === 'nvidia' ? (env.NVIDIA_BASE_URL?.trim() || 'https://api.kilo.ai/api/gateway') :
         env[prefix + '_BASE_URL']?.trim();
     const filter = env[prefix + '_MODELS']?.split(',').map(value => value.trim()).filter(Boolean);
@@ -70,6 +72,7 @@ function readConfig(env) {
       id, enabled: true, url, key,
       allowedModels: id === 'gpt' ? new Set([GPT_MODEL]) :
         id === 'nvidia' ? new Set([NEMOTRON_MODEL]) :
+        id === 'kimi' ? new Set([KIMI_MODEL]) :
           id === 'notrack' ? new Set(['notrack-uncensored']) : filter?.length ? new Set(filter) : null,
       alias: id === 'nvidia' ? { id: NEMOTRON_ALIAS, upstreamId: NEMOTRON_MODEL } :
         id === 'qwen' && filter?.length === 1 && env.QWEN_ALIAS?.trim()
@@ -181,7 +184,7 @@ async function fetchCatalog(provider, timeout) {
       id: provider.id === 'gpt' ? GPT_ALIAS : provider.id + '/' + (provider.alias?.id ?? id),
       object: 'model',
       created: 0,
-      owned_by: provider.id === 'gpt' ? 'openai' : provider.id,
+      owned_by: provider.id === 'gpt' ? 'openai' : provider.id === 'kimi' ? 'moonshot' : provider.id,
     }));
     const catalog = { state: models.length ? 'ok' : 'empty', models, expiresAt: Date.now() + CATALOG_TTL_MS };
     provider.catalog = catalog;

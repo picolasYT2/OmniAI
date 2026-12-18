@@ -16,6 +16,7 @@ const names = new Map([
   ['qwen/qwen3', 'Qwen3'],
   ['nvidia/nemotron-3.5-lightning', 'Nemotron 3.5 Lightning'],
   ['notrack/notrack-uncensored', 'NoTrack'],
+  ['kimi/kimi-k3.1-pro', 'Kimi K3.1 Pro'],
 ]);
 const modelName = id => names.get(id) ?? id;
 const mobile = matchMedia('(max-width: 720px)');
