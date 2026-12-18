@@ -29,6 +29,7 @@ const playgroundAssets = new Map(await Promise.all([
   ['/markdown-it.mjs', 'markdown-it.mjs', 'text/javascript'],
   ['/model-openai.svg', 'model-openai.svg', 'image/svg+xml'],
   ['/model-gemini.svg', 'model-gemini.svg', 'image/svg+xml'],
+  ['/model-deepseek.svg', 'model-deepseek.svg', 'image/svg+xml'],
   ['/model-nvidia.svg', 'model-nvidia.svg', 'image/svg+xml'],
   ['/model-qwen.svg', 'model-qwen.svg', 'image/svg+xml'],
 ].map(async ([route, file, type]) => {
@@ -151,6 +152,14 @@ async function callProvider(provider, path, signal, body) {
   const status = response.status;
   const retryAfter = response.headers.get('retry-after');
   const headersOut = retryAfter ? { 'retry-after': retryAfter } : undefined;
+  if (provider.id === 'deepseek' && status === 401) {
+    provider.verified = false;
+    provider.catalog = {
+      state: 'unavailable', models: [], error: 'provider_auth_failed',
+      expiresAt: Date.now() + CATALOG_TTL_MS,
+    };
+    throw deepSeekAuthError();
+  }
   if (status === 429) {
     throw new ApiError(429, 'provider_rate_limit', provider.id + ' alcanzó su límite de solicitudes.', headersOut);
   }
@@ -158,6 +167,10 @@ async function callProvider(provider, path, signal, body) {
     throw new ApiError(status, 'provider_rejected_request', provider.id + ' rechazó la solicitud (HTTP ' + status + ').');
   }
   throw new ApiError(502, 'provider_error', provider.id + ' devolvió HTTP ' + status + '.');
+}
+
+function deepSeekAuthError() {
+  return new ApiError(503, 'provider_auth_failed', 'DeepSeek rechazó la sesión del servidor. Hace falta renovar el userToken en Render.');
 }
 
 async function loadCatalog(provider, timeout) {
@@ -223,6 +236,7 @@ function resolveModel(config, modelId) {
     throw new ApiError(503, 'provider_disabled', 'El proveedor ' + provider.id + ' todavía no está configurado.');
   }
   if (provider.id === 'deepseek' && !provider.verified) {
+    if (provider.catalog?.error === 'provider_auth_failed') throw deepSeekAuthError();
     throw new ApiError(503, 'provider_unverified', 'DeepSeek todavía está pendiente de una prueba de respuesta.');
   }
   const model = provider.alias?.id === requestedModel ? provider.alias.upstreamId : requestedModel;

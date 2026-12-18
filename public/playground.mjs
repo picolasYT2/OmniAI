@@ -123,6 +123,7 @@ const logoFiles = new Map([
   ['gemini/gemini-auto', 'gemini'],
   ['qwen/qwen3', 'qwen'],
   ['nvidia/nemotron-3.5-lightning', 'nvidia'],
+  ['deepseek/deepseek-v4-flash-nothinking', 'deepseek'],
 ]);
 
 function setModelLogo(image, id) {
