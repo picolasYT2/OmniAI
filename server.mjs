@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const MAX_REQUEST_BYTES = 1024 * 1024;
 const CATALOG_TTL_MS = 30_000;
@@ -124,13 +125,21 @@ async function callProvider(provider, path, signal, body) {
   if (provider.key) headers.authorization = 'Bearer ' + provider.key;
   if (body) headers['content-type'] = 'application/json';
   const payload = body && provider.id === 'nvidia' ? { reasoning: { enabled: false }, ...body } : body;
-  const response = await fetch(new URL(path, provider.url), {
+  const url = new URL(path, provider.url);
+  const options = {
     method: body ? 'POST' : 'GET',
     headers,
     body: payload ? JSON.stringify(payload) : undefined,
     redirect: 'error',
     signal,
-  });
+  };
+  let response = await fetch(url, options);
+  // Retry a transient GPT gateway failure before returning any text or tool calls.
+  if (provider.id === 'gpt' && path === 'chat/completions' && [500, 502, 503, 504].includes(response.status)) {
+    await response.body?.cancel().catch(() => {});
+    await delay(700, undefined, { signal });
+    response = await fetch(url, options);
+  }
   if (response.ok) return response;
 
   await response.body?.cancel().catch(() => {});
