@@ -9,9 +9,7 @@ const MAX_REQUEST_BYTES = 1024 * 1024;
 const CATALOG_TTL_MS = 30_000;
 const GPT_ALIAS = 'gpt6';
 const GPT_MODEL = 'gpt-6';
-const NEMOTRON_FALLBACK_MODEL = 'nvidia/nemotron-3.5-lightning';
-const NEMOTRON_MODEL = NEMOTRON_FALLBACK_MODEL + ':free';
-const NEMOTRON_ALIAS = 'nemotron-3.5-lightning';
+const NEMOTRON_MODEL = 'nemotron3-omni-30b';
 const DEEPSEEK_MODEL = 'deepseek-v4-flash-nothinking';
 const openCodeConfig = await readFile(new URL('./public/opencode.json', import.meta.url), 'utf8');
 const playgroundAssets = new Map(await Promise.all([
@@ -56,9 +54,10 @@ function readConfig(env) {
   const providers = new Map();
   for (const id of ['gpt', 'gemini', 'qwen', 'nvidia', 'notrack', 'deepseek']) {
     const prefix = id.toUpperCase();
-    const key = (id === 'deepseek' ? env.DEEPSEEK_USER_TOKEN : env[prefix + '_API_KEY'])?.trim();
+    const key = (id === 'deepseek' ? env.DEEPSEEK_USER_TOKEN :
+      id === 'nvidia' ? env.OVH_AI_ENDPOINTS_ACCESS_TOKEN : env[prefix + '_API_KEY'])?.trim();
     const base = id === 'notrack' ? (key ? 'https://api.notrack.ai/v1' : '') :
-      id === 'nvidia' ? (env.NVIDIA_BASE_URL?.trim() || 'https://api.kilo.ai/api/gateway') :
+      id === 'nvidia' ? 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1' :
         env[prefix + '_BASE_URL']?.trim();
     const filter = env[prefix + '_MODELS']?.split(',').map(value => value.trim()).filter(Boolean);
     if (!base || (id === 'deepseek' && !key)) {
@@ -78,8 +77,7 @@ function readConfig(env) {
         id === 'nvidia' ? new Set([NEMOTRON_MODEL]) :
         id === 'deepseek' ? new Set([DEEPSEEK_MODEL]) :
           id === 'notrack' ? new Set(['notrack-uncensored']) : filter?.length ? new Set(filter) : null,
-      alias: id === 'nvidia' ? { id: NEMOTRON_ALIAS, upstreamId: NEMOTRON_MODEL } :
-        id === 'qwen' && filter?.length === 1 && env.QWEN_ALIAS?.trim()
+      alias: id === 'qwen' && filter?.length === 1 && env.QWEN_ALIAS?.trim()
         ? { id: env.QWEN_ALIAS.trim(), upstreamId: filter[0] } : null,
     });
   }
@@ -131,12 +129,11 @@ async function callProvider(provider, path, signal, body) {
   const headers = { accept: body?.stream ? 'text/event-stream' : 'application/json' };
   if (provider.key && (provider.id !== 'deepseek' || body)) headers.authorization = 'Bearer ' + provider.key;
   if (body) headers['content-type'] = 'application/json';
-  const payload = body && provider.id === 'nvidia' ? { reasoning: { enabled: false }, ...body } : body;
   const url = new URL(path, provider.url);
   const options = {
     method: body ? 'POST' : 'GET',
     headers,
-    body: payload ? JSON.stringify(payload) : undefined,
+    body: body ? JSON.stringify(body) : undefined,
     redirect: 'error',
     signal,
   };
@@ -162,60 +159,12 @@ async function callProvider(provider, path, signal, body) {
     throw deepSeekAuthError();
   }
   if (status === 429) {
-    if (provider.id === 'nvidia' && path === 'chat/completions' && body?.model === NEMOTRON_MODEL) {
-      const fallback = await completeNemotronFallback(body, signal);
-      if (fallback) return fallback;
-    }
     throw new ApiError(429, 'provider_rate_limit', provider.id + ' alcanzó su límite de solicitudes.', headersOut);
   }
   if (body && [400, 404, 413, 422].includes(status)) {
     throw new ApiError(status, 'provider_rejected_request', provider.id + ' rechazó la solicitud (HTTP ' + status + ').');
   }
   throw new ApiError(502, 'provider_error', provider.id + ' devolvió HTTP ' + status + '.');
-}
-
-async function completeNemotronFallback(body, signal) {
-  const { stream_options: streamOptions, ...request } = body;
-  let data;
-  try {
-    // BlockRun can substitute a free model, so inspect the full result before returning it.
-    const response = await fetch('https://blockrun.ai/api/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify({
-        ...request, model: NEMOTRON_FALLBACK_MODEL, stream: false,
-        max_tokens: request.max_tokens ?? request.max_completion_tokens ?? 1024,
-      }),
-      redirect: 'error',
-      signal: AbortSignal.any([signal, AbortSignal.timeout(35_000)]),
-    });
-    if (!response.ok) {
-      await response.body?.cancel().catch(() => {});
-      return null;
-    }
-    data = await response.json();
-  } catch {
-    signal.throwIfAborted();
-    return null;
-  }
-  if (data?.model !== NEMOTRON_FALLBACK_MODEL || !Array.isArray(data.choices) ||
-      !data.choices.some(({ message }) => message?.content?.trim?.() || message?.tool_calls?.length)) return null;
-
-  if (!body.stream) return Response.json(data);
-  const { id, model, created, choices, usage } = data;
-  const chunk = { id, model, created, object: 'chat.completion.chunk' };
-  const events = [
-    { ...chunk, choices: choices.map(({ index, message }) => ({
-      index, delta: {
-        ...message,
-        ...(message.tool_calls ? { tool_calls: message.tool_calls.map((call, index) => ({ ...call, index })) } : {}),
-      }, finish_reason: null,
-    })) },
-    { ...chunk, choices: choices.map(({ index, finish_reason }) => ({ index, delta: {}, finish_reason })) },
-  ];
-  if (streamOptions?.include_usage && usage) events.push({ ...chunk, choices: [], usage });
-  return new Response(events.map(event => 'data: ' + JSON.stringify(event) + '\n\n').join('') +
-    'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
 }
 
 function deepSeekAuthError() {

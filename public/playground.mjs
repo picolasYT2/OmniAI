@@ -14,7 +14,7 @@ const names = new Map([
   ['gpt6', 'GPT‑6'],
   ['gemini/gemini-auto', 'Gemini'],
   ['qwen/qwen3', 'Qwen3'],
-  ['nvidia/nemotron-3.5-lightning', 'Nemotron 3.5 Lightning'],
+  ['nvidia/nemotron3-omni-30b', 'Nemotron 3 Nano Omni'],
   ['notrack/notrack-uncensored', 'NoTrack'],
   ['deepseek/deepseek-v4-flash-nothinking', 'DeepSeek Web · V4 Flash'],
 ]);
@@ -122,7 +122,7 @@ const logoFiles = new Map([
   ['gpt6', 'openai'],
   ['gemini/gemini-auto', 'gemini'],
   ['qwen/qwen3', 'qwen'],
-  ['nvidia/nemotron-3.5-lightning', 'nvidia'],
+  ['nvidia/nemotron3-omni-30b', 'nvidia'],
   ['deepseek/deepseek-v4-flash-nothinking', 'deepseek'],
 ]);
 
