@@ -63,4 +63,10 @@ con una parte `image_url` reciben HTTP 400.
 `NOTRACK_API_KEY` habilita `notrack/notrack-uncensored` mediante la API oficial
 de NoTrack. Configurala solo en un despliegue que cumpla sus condiciones de
 acceso. Sin la clave, NoTrack no figura en el catálogo.
+ 
+### Qwen Web
 
+El backend Python de `qwen-web/` usa `QWEN_AUTH_TOKEN` como secreto de Render.
+`QWEN_WEB_BRIDGE_KEY` autentica las peticiones entre ambos servicios. Vértice
+apunta a ese backend mediante `QWEN_WEB_BASE_URL`, terminado en `/v1`.
+El catálogo ofrece `qwen-web/qwen3-max` únicamente tras una prueba de texto.

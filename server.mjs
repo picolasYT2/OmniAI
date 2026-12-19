@@ -7,6 +7,17 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const MAX_REQUEST_BYTES = 1024 * 1024;
 const CATALOG_TTL_MS = 30_000;
+const QWEN_WEB_ERRORS = new Map([
+  ['qwen_web_token_missing', 'Qwen Web requiere un token de sesión en Render.'],
+  ['qwen_web_token_expired', 'La sesión de Qwen Web venció.'],
+  ['qwen_web_rejected', 'Qwen Web rechazó la conexión del servidor.'],
+  ['qwen_web_bridge_auth', 'Vértice no pudo autenticarse con el backend de Qwen Web.'],
+  ['qwen_web_model_unavailable', 'El modelo de Qwen Web no está disponible.'],
+  ['qwen_web_empty_response', 'Qwen Web no devolvió texto.'],
+  ['qwen_web_timeout', 'Qwen Web superó el tiempo de espera.'],
+  ['qwen_web_upstream_error', 'Qwen Web no pudo completar la petición.'],
+  ['qwen_web_text_only', 'Qwen Web solo admite texto.'],
+]);
 const GPT_ALIAS = 'gpt6';
 const GPT_MODEL = 'gpt-6';
 const GPT_RETRY_DELAYS_MS = [500, 1500];
@@ -53,25 +64,27 @@ class ApiError extends Error {
 
 function readConfig(env) {
   const providers = new Map();
-  for (const id of ['gpt', 'gemini', 'qwen', 'nvidia', 'notrack']) {
-    const prefix = id.toUpperCase();
-    const key = (id === 'nvidia' ? env.OVH_AI_ENDPOINTS_ACCESS_TOKEN : env[prefix + '_API_KEY'])?.trim();
+  for (const id of ['gpt', 'gemini', 'qwen', 'nvidia', 'notrack', 'qwen-web']) {
+    const prefix = id.toUpperCase().replaceAll('-', '_');
+    const key = (id === 'nvidia' ? env.OVH_AI_ENDPOINTS_ACCESS_TOKEN :
+      id === 'qwen-web' ? env.QWEN_WEB_BRIDGE_KEY : env[prefix + '_API_KEY'])?.trim();
     const base = id === 'notrack' ? (key ? 'https://api.notrack.ai/v1' : '') :
       id === 'nvidia' ? OVH_BASE :
         env[prefix + '_BASE_URL']?.trim();
     const filter = env[prefix + '_MODELS']?.split(',').map(value => value.trim()).filter(Boolean);
-    if (!base) {
+    if (!base || (id === 'qwen-web' && !key)) {
       providers.set(id, { id, enabled: false });
       continue;
     }
     const url = new URL(base.endsWith('/') ? base : base + '/');
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+    if ((id === 'qwen-web' && url.protocol !== 'https:') || !['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
       throw new Error('URL inválida para ' + prefix + '_BASE_URL.');
     }
     providers.set(id, {
       id, enabled: true, url, key,
       allowedModels: id === 'gpt' ? new Set([GPT_MODEL]) :
         id === 'nvidia' ? new Set([NEMOTRON_MODEL]) :
+          id === 'qwen-web' ? new Set(['qwen3-max']) :
           id === 'notrack' ? new Set(['notrack-uncensored']) : filter?.length ? new Set(filter) : null,
       alias: id === 'qwen' && filter?.length === 1 && env.QWEN_ALIAS?.trim()
         ? { id: env.QWEN_ALIAS.trim(), upstreamId: filter[0] } : null,
@@ -137,6 +150,11 @@ async function callProvider(provider, path, signal, body) {
   const response = gptChat ? await fetchGptCompletion(url, options) : await fetch(url, options);
   if (response.ok) return response;
 
+  if (provider.id === 'qwen-web') {
+    const payload = await response.json().catch(() => null);
+    const code = QWEN_WEB_ERRORS.has(payload?.error?.code) ? payload.error.code : 'qwen_web_upstream_error';
+    throw new ApiError(response.status === 400 ? 400 : 503, code, QWEN_WEB_ERRORS.get(code));
+  }
   await response.body?.cancel().catch(() => {});
   const status = response.status;
   const retryAfter = response.headers.get('retry-after');
@@ -188,7 +206,7 @@ async function loadCatalog(provider, timeout) {
 }
 
 async function fetchCatalog(provider, timeout) {
-  const signal = AbortSignal.timeout(timeout);
+  const signal = AbortSignal.timeout(provider.id === 'qwen-web' ? 42_000 : timeout);
   try {
     const ids = await fetchModelIds(provider, signal);
     const models = [...ids].map(id => ({
@@ -198,7 +216,7 @@ async function fetchCatalog(provider, timeout) {
       owned_by: provider.id === 'gpt' ? 'openai' : provider.id,
     }));
     const catalog = { state: models.length ? 'ok' : 'empty', models, expiresAt: Date.now() + CATALOG_TTL_MS };
-    provider.catalog = catalog;
+    if (provider.id !== 'qwen-web') provider.catalog = catalog;
     return catalog;
   } catch (error) {
     return { state: 'unavailable', models: [], error: error.name === 'TimeoutError' ? 'provider_timeout' : error.code ?? 'provider_error' };
@@ -373,7 +391,13 @@ const server = createServer(async (req, res) => {
       if (catalogs.every(catalog => catalog.state === 'disabled' || catalog.state === 'unavailable')) {
         throw new ApiError(503, 'catalog_unavailable', 'Ningún catálogo está disponible. Revisá /v1/providers.');
       }
-      sendJson(res, 200, { object: 'list', data: catalogs.flatMap(catalog => catalog.models) });
+      const qwenWebCatalog = catalogs[providers.findIndex(provider => provider.id === 'qwen-web')];
+      const qwenWebError = qwenWebCatalog?.error;
+      sendJson(res, 200, {
+        object: 'list',
+        data: catalogs.flatMap(catalog => catalog.models),
+        ...(qwenWebError ? { qwen_web_error: QWEN_WEB_ERRORS.get(qwenWebError) ?? QWEN_WEB_ERRORS.get('qwen_web_upstream_error') } : {}),
+      });
       return;
     }
     if (req.method === 'POST' && path === '/v1/chat/completions') {
