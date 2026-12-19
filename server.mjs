@@ -182,7 +182,10 @@ async function completeNemotronFallback(body, signal) {
     const response = await fetch('https://blockrun.ai/api/v1/chat/completions', {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify({ ...request, model: NEMOTRON_FALLBACK_MODEL, stream: false }),
+      body: JSON.stringify({
+        ...request, model: NEMOTRON_FALLBACK_MODEL, stream: false,
+        max_tokens: request.max_tokens ?? request.max_completion_tokens ?? 1024,
+      }),
       redirect: 'error',
       signal: AbortSignal.any([signal, AbortSignal.timeout(35_000)]),
     });
