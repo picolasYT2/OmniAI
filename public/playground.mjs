@@ -10,13 +10,15 @@ const ui = Object.fromEntries([
 ].map(id => [id, byId(id)]));
 
 const storageKey = 'vertice-playground-chats-v1';
+const deepSeek = 'deepseek/deepseek-v4-flash-nothinking';
+const catalogRetryMs = 32_000;
 const names = new Map([
   ['gpt6', 'GPT‑6'],
   ['gemini/gemini-auto', 'Gemini'],
   ['qwen/qwen3', 'Qwen3'],
   ['nvidia/nemotron3-omni-30b', 'Nemotron 3 Nano Omni'],
   ['notrack/notrack-uncensored', 'NoTrack'],
-  ['deepseek/deepseek-v4-flash-nothinking', 'DeepSeek Web · V4 Flash'],
+  [deepSeek, 'DeepSeek Web · V4 Flash'],
 ]);
 const modelName = id => names.get(id) ?? id;
 const mobile = matchMedia('(max-width: 720px)');
@@ -27,6 +29,7 @@ let active = requestedModel ? newConversation(requestedModel) : chats.at(0) ?? n
 let models = [];
 let job;
 let loadingCatalog = false;
+let catalogCheckedAt = 0;
 let retryAction;
 let streamingRow;
 export const inWork = () => document.body.dataset.mode === 'work';
@@ -123,7 +126,7 @@ const logoFiles = new Map([
   ['gemini/gemini-auto', 'gemini'],
   ['qwen/qwen3', 'qwen'],
   ['nvidia/nemotron3-omni-30b', 'nvidia'],
-  ['deepseek/deepseek-v4-flash-nothinking', 'deepseek'],
+  [deepSeek, 'deepseek'],
 ]);
 
 function setModelLogo(image, id) {
@@ -295,17 +298,21 @@ function updateModelPicker() {
       models.length ? 'Elegir modelo' : ui.model.options[0]?.textContent ?? 'Sin modelos';
   const trigger = ui['model-trigger'];
   trigger.setAttribute('aria-label', selected ? 'Elegir modelo. Actual: ' + modelName(selected) : 'Elegir modelo');
-  trigger.setAttribute('aria-disabled', String(ui.model.disabled));
-  if (ui.model.disabled) ui['model-picker'].open = false;
+  updateModelTrigger();
   ui['model-menu'].replaceChildren();
-  for (const model of models) {
+  const options = models.includes(deepSeek) ? models : [...models, deepSeek];
+  for (const model of options) {
+    const available = models.includes(model);
     const button = element('button');
     button.type = 'button';
+    button.disabled = !available;
     button.setAttribute('aria-pressed', String(model === selected));
     const image = element('img', 'ai-logo');
     image.alt = '';
     setModelLogo(image, model);
-    button.append(image, element('span', '', modelName(model)));
+    const label = element('span', '', modelName(model));
+    if (!available) label.append(element('small', 'model-option-status', loadingCatalog ? 'Comprobando…' : 'No disponible'));
+    button.append(image, label);
     button.addEventListener('click', () => {
       ui.model.value = model;
       ui.model.dispatchEvent(new Event('change'));
@@ -316,10 +323,17 @@ function updateModelPicker() {
   }
 }
 
+function updateModelTrigger() {
+  const blocked = !inWork() && Boolean(job && job.chat === active);
+  ui['model-trigger'].setAttribute('aria-disabled', String(blocked));
+  if (blocked) ui['model-picker'].open = false;
+}
+
 export function updateControls() {
   const geminiChat = !inWork() && ui.model.value.startsWith('gemini/');
   ui['image-button'].hidden = !geminiChat;
   ui['gemini-text-only'].hidden = !geminiChat;
+  updateModelTrigger();
   if (inWork()) {
     ui.model.disabled = !models.length;
     document.dispatchEvent(new Event('vertice:work-controls'));
@@ -329,8 +343,6 @@ export function updateControls() {
   ui.send.hidden = generating;
   ui.stop.hidden = !generating;
   ui.model.disabled = !models.length || generating;
-  ui['model-trigger'].setAttribute('aria-disabled', String(ui.model.disabled));
-  if (ui.model.disabled) ui['model-picker'].open = false;
   ui['refresh-models'].disabled = loadingCatalog || Boolean(job);
   ui.send.disabled = Boolean(job) || !ui.model.value || !ui.input.value.trim();
 }
@@ -340,28 +352,33 @@ export function resizeInput() {
   ui.input.style.height = Math.min(ui.input.scrollHeight, 136) + 'px';
 }
 
-async function loadCatalog() {
+async function loadCatalog({ quiet = false } = {}) {
   if (loadingCatalog) return;
   loadingCatalog = true;
   updateControls();
-  setNotice('');
+  updateModelPicker();
+  if (!quiet) setNotice('');
   try {
     const result = await fetch('/v1/models', { signal: AbortSignal.timeout(60_000) });
     const data = await result.json();
     if (!result.ok || !Array.isArray(data?.data)) throw new Error(data?.error?.message);
     const available = [...new Set(data.data.map(row => row?.id).filter(id => typeof id === 'string' && id))];
-    if (!available.length) throw new Error();
-    models = available;
-    ui.model.replaceChildren(...models.map(id => new Option(modelName(id), id)));
-    syncModel();
+    if (available.length !== models.length || available.some((id, i) => id !== models[i])) {
+      const previous = ui.model.value;
+      models = available;
+      ui.model.replaceChildren(...models.map(id => new Option(modelName(id), id)));
+      if (inWork() && models.includes(previous)) ui.model.value = previous;
+      else syncModel();
+    }
     ui['catalog-status'].textContent = models.length === 1 ? '1 modelo en el catálogo' : models.length + ' modelos en el catálogo';
   } catch (error) {
     if (!models.length) {
       ui.model.replaceChildren(new Option('Sin modelos', ''));
       ui['catalog-status'].textContent = 'Catálogo no disponible';
     }
-    setNotice(error.message || 'No hay modelos disponibles en este momento.', loadCatalog);
+    if (!quiet) setNotice(error.message || 'No hay modelos disponibles en este momento.', loadCatalog);
   } finally {
+    catalogCheckedAt = Date.now();
     loadingCatalog = false;
     updateControls();
     updateModelPicker();
@@ -506,7 +523,7 @@ ui.model.addEventListener('change', () => {
   updateControls();
   updateModelPicker();
 });
-ui['refresh-models'].addEventListener('click', loadCatalog);
+ui['refresh-models'].addEventListener('click', () => loadCatalog());
 ui.stop.addEventListener('click', () => job?.controller.abort());
 ui.retry.addEventListener('click', () => retryAction?.());
 ui.search.addEventListener('input', renderHistory);
@@ -523,7 +540,12 @@ document.addEventListener('keydown', event => {
   }
 });
 ui['model-trigger'].addEventListener('click', event => {
-  if (ui.model.disabled) event.preventDefault();
+  if (ui['model-trigger'].getAttribute('aria-disabled') === 'true') event.preventDefault();
+});
+ui['model-picker'].addEventListener('toggle', () => {
+  if (ui['model-picker'].open && !models.includes(deepSeek) && Date.now() - catalogCheckedAt >= catalogRetryMs) {
+    void loadCatalog({ quiet: true });
+  }
 });
 document.addEventListener('click', event => {
   if (!ui['model-picker'].contains(event.target)) ui['model-picker'].open = false;
