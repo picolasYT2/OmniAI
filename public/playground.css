@@ -171,9 +171,7 @@ kbd { color: var(--muted); font: 11px ui-monospace, monospace; border: 1px solid
 .ai-logo.openai { filter: invert(1); }
 .model-menu { position: absolute; z-index: 4; top: calc(100% + 8px); right: 0; width: min(218px, 80vw); padding: 5px; border: 1px solid #54302b; border-radius: 12px; background: #1e1110; box-shadow: 0 12px 30px #0008; }
 .model-menu button { width: 100%; text-align: left; display: flex; align-items: center; gap: 11px; min-height: 40px; padding: 8px 10px; border: 1px solid transparent; background: transparent; border-radius: 8px; font-size: 14px; }
-.model-menu button[aria-pressed="true"], .model-menu button:not(:disabled):hover { border-color: #593329; background: #382018; }
-.model-menu button:disabled { cursor: default; }
-.model-option-status { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; }
+.model-menu button[aria-pressed="true"], .model-menu button:hover { border-color: #593329; background: #382018; }
 .model-menu button[aria-pressed="true"]::after { content: "✓"; color: var(--accent); margin-left: auto; }
 .sidebar { padding-top: 18px; }
 .welcome h1 { font-size: clamp(28px, 4.5vw, 55px); letter-spacing: -.056em; }

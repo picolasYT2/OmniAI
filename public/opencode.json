@@ -12,6 +12,11 @@
           "name": "GPT-6",
           "tool_call": true,
           "modalities": { "input": ["text"], "output": ["text"] }
+        },
+        "gemini/gemini-auto": {
+          "name": "Gemini",
+          "tool_call": false,
+          "modalities": { "input": ["text"], "output": ["text"] }
         }
       }
     }

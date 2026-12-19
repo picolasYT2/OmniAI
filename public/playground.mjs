@@ -10,15 +10,12 @@ const ui = Object.fromEntries([
 ].map(id => [id, byId(id)]));
 
 const storageKey = 'vertice-playground-chats-v1';
-const deepSeek = 'deepseek/deepseek-v4.1-flash';
-const catalogRetryMs = 32_000;
 const names = new Map([
   ['gpt6', 'GPT‑6'],
   ['gemini/gemini-auto', 'Gemini'],
   ['qwen/qwen3', 'Qwen3'],
   ['nvidia/nemotron3-omni-30b', 'Nemotron 3 Nano Omni'],
   ['notrack/notrack-uncensored', 'NoTrack'],
-  [deepSeek, 'DeepSeek V4.1 Flash · OVHcloud'],
 ]);
 const modelName = id => names.get(id) ?? id;
 const mobile = matchMedia('(max-width: 720px)');
@@ -29,7 +26,6 @@ let active = requestedModel ? newConversation(requestedModel) : chats.at(0) ?? n
 let models = [];
 let job;
 let loadingCatalog = false;
-let catalogCheckedAt = 0;
 let retryAction;
 let streamingRow;
 export const inWork = () => document.body.dataset.mode === 'work';
@@ -126,7 +122,6 @@ const logoFiles = new Map([
   ['gemini/gemini-auto', 'gemini'],
   ['qwen/qwen3', 'qwen'],
   ['nvidia/nemotron3-omni-30b', 'nvidia'],
-  [deepSeek, 'deepseek'],
 ]);
 
 function setModelLogo(image, id) {
@@ -300,19 +295,14 @@ function updateModelPicker() {
   trigger.setAttribute('aria-label', selected ? 'Elegir modelo. Actual: ' + modelName(selected) : 'Elegir modelo');
   updateModelTrigger();
   ui['model-menu'].replaceChildren();
-  const options = models.includes(deepSeek) ? models : [...models, deepSeek];
-  for (const model of options) {
-    const available = models.includes(model);
+  for (const model of models) {
     const button = element('button');
     button.type = 'button';
-    button.disabled = !available;
     button.setAttribute('aria-pressed', String(model === selected));
     const image = element('img', 'ai-logo');
     image.alt = '';
     setModelLogo(image, model);
-    const label = element('span', '', modelName(model));
-    if (!available) label.append(element('small', 'model-option-status', loadingCatalog ? 'Comprobando…' : 'No disponible'));
-    button.append(image, label);
+    button.append(image, element('span', '', modelName(model)));
     button.addEventListener('click', () => {
       ui.model.value = model;
       ui.model.dispatchEvent(new Event('change'));
@@ -324,7 +314,7 @@ function updateModelPicker() {
 }
 
 function updateModelTrigger() {
-  const blocked = !inWork() && Boolean(job && job.chat === active);
+  const blocked = !models.length || (!inWork() && Boolean(job && job.chat === active));
   ui['model-trigger'].setAttribute('aria-disabled', String(blocked));
   if (blocked) ui['model-picker'].open = false;
 }
@@ -352,12 +342,12 @@ export function resizeInput() {
   ui.input.style.height = Math.min(ui.input.scrollHeight, 136) + 'px';
 }
 
-async function loadCatalog({ quiet = false } = {}) {
+async function loadCatalog() {
   if (loadingCatalog) return;
   loadingCatalog = true;
   updateControls();
   updateModelPicker();
-  if (!quiet) setNotice('');
+  setNotice('');
   try {
     const result = await fetch('/v1/models', { signal: AbortSignal.timeout(60_000) });
     const data = await result.json();
@@ -376,9 +366,8 @@ async function loadCatalog({ quiet = false } = {}) {
       ui.model.replaceChildren(new Option('Sin modelos', ''));
       ui['catalog-status'].textContent = 'Catálogo no disponible';
     }
-    if (!quiet) setNotice(error.message || 'No hay modelos disponibles en este momento.', loadCatalog);
+    setNotice(error.message || 'No hay modelos disponibles en este momento.', loadCatalog);
   } finally {
-    catalogCheckedAt = Date.now();
     loadingCatalog = false;
     updateControls();
     updateModelPicker();
@@ -541,11 +530,6 @@ document.addEventListener('keydown', event => {
 });
 ui['model-trigger'].addEventListener('click', event => {
   if (ui['model-trigger'].getAttribute('aria-disabled') === 'true') event.preventDefault();
-});
-ui['model-picker'].addEventListener('toggle', () => {
-  if (ui['model-picker'].open && !models.includes(deepSeek) && Date.now() - catalogCheckedAt >= catalogRetryMs) {
-    void loadCatalog({ quiet: true });
-  }
 });
 document.addEventListener('click', event => {
   if (!ui['model-picker'].contains(event.target)) ui['model-picker'].open = false;

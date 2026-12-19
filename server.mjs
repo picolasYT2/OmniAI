@@ -7,13 +7,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const MAX_REQUEST_BYTES = 1024 * 1024;
 const CATALOG_TTL_MS = 30_000;
-const DEEPSEEK_PROBE_TTL_MS = 300_000;
 const GPT_ALIAS = 'gpt6';
 const GPT_MODEL = 'gpt-6';
+const GPT_RETRY_DELAYS_MS = [500, 1500];
+const GPT_RETRY_STATUSES = new Set([500, 502, 503, 504]);
 const OVH_BASE = 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/';
 const NEMOTRON_MODEL = 'nemotron3-omni-30b';
-const DEEPSEEK_MODEL = 'DeepSeek-V4.1-Flash-1017';
-const DEEPSEEK_ID = 'deepseek-v4.1-flash';
 const openCodeConfig = await readFile(new URL('./public/opencode.json', import.meta.url), 'utf8');
 const playgroundAssets = new Map(await Promise.all([
   ['/home', 'home.html', 'text/html'],
@@ -31,7 +30,6 @@ const playgroundAssets = new Map(await Promise.all([
   ['/markdown-it.mjs', 'markdown-it.mjs', 'text/javascript'],
   ['/model-openai.svg', 'model-openai.svg', 'image/svg+xml'],
   ['/model-gemini.svg', 'model-gemini.svg', 'image/svg+xml'],
-  ['/model-deepseek.svg', 'model-deepseek.svg', 'image/svg+xml'],
   ['/model-nvidia.svg', 'model-nvidia.svg', 'image/svg+xml'],
   ['/model-qwen.svg', 'model-qwen.svg', 'image/svg+xml'],
 ].map(async ([route, file, type]) => {
@@ -55,12 +53,11 @@ class ApiError extends Error {
 
 function readConfig(env) {
   const providers = new Map();
-  for (const id of ['gpt', 'gemini', 'qwen', 'nvidia', 'notrack', 'deepseek']) {
+  for (const id of ['gpt', 'gemini', 'qwen', 'nvidia', 'notrack']) {
     const prefix = id.toUpperCase();
-    const key = (id === 'deepseek' ? undefined :
-      id === 'nvidia' ? env.OVH_AI_ENDPOINTS_ACCESS_TOKEN : env[prefix + '_API_KEY'])?.trim();
+    const key = (id === 'nvidia' ? env.OVH_AI_ENDPOINTS_ACCESS_TOKEN : env[prefix + '_API_KEY'])?.trim();
     const base = id === 'notrack' ? (key ? 'https://api.notrack.ai/v1' : '') :
-      id === 'nvidia' || id === 'deepseek' ? OVH_BASE :
+      id === 'nvidia' ? OVH_BASE :
         env[prefix + '_BASE_URL']?.trim();
     const filter = env[prefix + '_MODELS']?.split(',').map(value => value.trim()).filter(Boolean);
     if (!base) {
@@ -75,10 +72,8 @@ function readConfig(env) {
       id, enabled: true, url, key,
       allowedModels: id === 'gpt' ? new Set([GPT_MODEL]) :
         id === 'nvidia' ? new Set([NEMOTRON_MODEL]) :
-        id === 'deepseek' ? new Set([DEEPSEEK_MODEL]) :
           id === 'notrack' ? new Set(['notrack-uncensored']) : filter?.length ? new Set(filter) : null,
-      alias: id === 'deepseek' ? { id: DEEPSEEK_ID, upstreamId: DEEPSEEK_MODEL } :
-        id === 'qwen' && filter?.length === 1 && env.QWEN_ALIAS?.trim()
+      alias: id === 'qwen' && filter?.length === 1 && env.QWEN_ALIAS?.trim()
         ? { id: env.QWEN_ALIAS.trim(), upstreamId: filter[0] } : null,
     });
   }
@@ -138,23 +133,16 @@ async function callProvider(provider, path, signal, body) {
     redirect: 'error',
     signal,
   };
-  let response = await fetch(url, options);
-  // Retry a transient GPT gateway failure before returning any text or tool calls.
-  if (provider.id === 'gpt' && path === 'chat/completions' && [500, 502, 503, 504].includes(response.status)) {
-    await response.body?.cancel().catch(() => {});
-    await delay(700, undefined, { signal });
-    response = await fetch(url, options);
-  }
+  const gptChat = provider.id === 'gpt' && path === 'chat/completions';
+  const response = gptChat ? await fetchGptCompletion(url, options) : await fetch(url, options);
   if (response.ok) return response;
 
   await response.body?.cancel().catch(() => {});
   const status = response.status;
   const retryAfter = response.headers.get('retry-after');
   const headersOut = retryAfter ? { 'retry-after': retryAfter } : undefined;
-  if (provider.id === 'deepseek' && [401, 403, 429, 500, 502, 503, 504].includes(status)) {
-    const error = 'ovh_http_' + status;
-    provider.catalog = { state: 'unavailable', models: [], error, expiresAt: Date.now() + CATALOG_TTL_MS };
-    throw new ApiError(503, error, 'DeepSeek en OVHcloud no está disponible (HTTP ' + status + ').', headersOut);
+  if (gptChat && GPT_RETRY_STATUSES.has(status)) {
+    throw gptUnavailable(retryAfter);
   }
   if (status === 429) {
     throw new ApiError(429, 'provider_rate_limit', provider.id + ' alcanzó su límite de solicitudes.', headersOut);
@@ -165,16 +153,29 @@ async function callProvider(provider, path, signal, body) {
   throw new ApiError(502, 'provider_error', provider.id + ' devolvió HTTP ' + status + '.');
 }
 
-async function probeDeepSeek(provider) {
-  const response = await callProvider(provider, 'chat/completions', AbortSignal.timeout(25_000), {
-    model: DEEPSEEK_MODEL, stream: false, max_tokens: 128,
-    messages: [{ role: 'user', content: 'Reply with the single word PONG.' }],
+function gptUnavailable(retryAfter = '2') {
+  return new ApiError(503, 'provider_unavailable', 'GPT‑6 no está disponible momentáneamente. Probá de nuevo en unos segundos.', {
+    'retry-after': retryAfter || '2',
   });
-  const result = await response.json();
-  if (!result.choices?.some(choice => typeof choice.message?.content === 'string' && choice.message.content.trim())) {
-    throw new ApiError(503, 'provider_unverified', 'OVHcloud no devolvió texto para DeepSeek.');
+}
+
+async function fetchGptCompletion(url, options) {
+  // Retry only before the response is passed to the client.
+  for (let attempt = 0; ; attempt++) {
+    const wait = GPT_RETRY_DELAYS_MS[attempt];
+    let response;
+    try {
+      response = await fetch(url, options);
+    } catch (error) {
+      if (options.signal.aborted || !(error instanceof TypeError)) throw error;
+      if (!wait) throw gptUnavailable();
+    }
+    if (response && (!wait || !GPT_RETRY_STATUSES.has(response.status) || response.headers.has('retry-after'))) {
+      return response;
+    }
+    await response?.body?.cancel().catch(() => {});
+    await delay(wait, undefined, { signal: options.signal });
   }
-  return [DEEPSEEK_MODEL];
 }
 
 async function loadCatalog(provider, timeout) {
@@ -189,23 +190,18 @@ async function loadCatalog(provider, timeout) {
 async function fetchCatalog(provider, timeout) {
   const signal = AbortSignal.timeout(timeout);
   try {
-    const ids = provider.id === 'deepseek'
-      ? await probeDeepSeek(provider)
-      : await fetchModelIds(provider, signal);
+    const ids = await fetchModelIds(provider, signal);
     const models = [...ids].map(id => ({
       id: provider.id === 'gpt' ? GPT_ALIAS : provider.id + '/' + (provider.alias?.id ?? id),
       object: 'model',
       created: 0,
       owned_by: provider.id === 'gpt' ? 'openai' : provider.id,
     }));
-    const ttl = provider.id === 'deepseek' ? DEEPSEEK_PROBE_TTL_MS : CATALOG_TTL_MS;
-    const catalog = { state: models.length ? 'ok' : 'empty', models, expiresAt: Date.now() + ttl };
+    const catalog = { state: models.length ? 'ok' : 'empty', models, expiresAt: Date.now() + CATALOG_TTL_MS };
     provider.catalog = catalog;
     return catalog;
   } catch (error) {
-    const unavailable = { state: 'unavailable', models: [], error: error.name === 'TimeoutError' ? 'provider_timeout' : error.code ?? 'provider_error' };
-    if (provider.id === 'deepseek') provider.catalog = { ...unavailable, expiresAt: Date.now() + CATALOG_TTL_MS };
-    return unavailable;
+    return { state: 'unavailable', models: [], error: error.name === 'TimeoutError' ? 'provider_timeout' : error.code ?? 'provider_error' };
   }
 }
 
@@ -250,12 +246,6 @@ async function chat(req, res, config) {
     throw new ApiError(400, 'invalid_request', 'Enviá model, messages y, opcionalmente, stream como booleano.');
   }
   const { provider, model } = resolveModel(config, body.model);
-  if (provider.id === 'deepseek') {
-    const catalog = await loadCatalog(provider, config.catalogTimeout);
-    if (catalog.state !== 'ok') {
-      throw new ApiError(503, catalog.error ?? 'provider_unverified', 'DeepSeek en OVHcloud no está disponible.');
-    }
-  }
   const imageInput = body.messages.some(message => Array.isArray(message.content) &&
     message.content.some(part => part?.type === 'image_url'));
   if (imageInput) {
