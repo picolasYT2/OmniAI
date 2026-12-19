@@ -7,10 +7,13 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const MAX_REQUEST_BYTES = 1024 * 1024;
 const CATALOG_TTL_MS = 30_000;
+const DEEPSEEK_PROBE_TTL_MS = 300_000;
 const GPT_ALIAS = 'gpt6';
 const GPT_MODEL = 'gpt-6';
+const OVH_BASE = 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/';
 const NEMOTRON_MODEL = 'nemotron3-omni-30b';
-const DEEPSEEK_MODEL = 'deepseek-v4-flash-nothinking';
+const DEEPSEEK_MODEL = 'DeepSeek-V4.1-Flash-1017';
+const DEEPSEEK_ID = 'deepseek-v4.1-flash';
 const openCodeConfig = await readFile(new URL('./public/opencode.json', import.meta.url), 'utf8');
 const playgroundAssets = new Map(await Promise.all([
   ['/home', 'home.html', 'text/html'],
@@ -54,13 +57,13 @@ function readConfig(env) {
   const providers = new Map();
   for (const id of ['gpt', 'gemini', 'qwen', 'nvidia', 'notrack', 'deepseek']) {
     const prefix = id.toUpperCase();
-    const key = (id === 'deepseek' ? env.DEEPSEEK_USER_TOKEN :
+    const key = (id === 'deepseek' ? undefined :
       id === 'nvidia' ? env.OVH_AI_ENDPOINTS_ACCESS_TOKEN : env[prefix + '_API_KEY'])?.trim();
     const base = id === 'notrack' ? (key ? 'https://api.notrack.ai/v1' : '') :
-      id === 'nvidia' ? 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1' :
+      id === 'nvidia' || id === 'deepseek' ? OVH_BASE :
         env[prefix + '_BASE_URL']?.trim();
     const filter = env[prefix + '_MODELS']?.split(',').map(value => value.trim()).filter(Boolean);
-    if (!base || (id === 'deepseek' && !key)) {
+    if (!base) {
       providers.set(id, { id, enabled: false });
       continue;
     }
@@ -68,16 +71,14 @@ function readConfig(env) {
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
       throw new Error('URL inválida para ' + prefix + '_BASE_URL.');
     }
-    if (id === 'deepseek' && url.protocol !== 'https:') {
-      throw new Error('DEEPSEEK_BASE_URL debe usar HTTPS.');
-    }
     providers.set(id, {
       id, enabled: true, url, key,
       allowedModels: id === 'gpt' ? new Set([GPT_MODEL]) :
         id === 'nvidia' ? new Set([NEMOTRON_MODEL]) :
         id === 'deepseek' ? new Set([DEEPSEEK_MODEL]) :
           id === 'notrack' ? new Set(['notrack-uncensored']) : filter?.length ? new Set(filter) : null,
-      alias: id === 'qwen' && filter?.length === 1 && env.QWEN_ALIAS?.trim()
+      alias: id === 'deepseek' ? { id: DEEPSEEK_ID, upstreamId: DEEPSEEK_MODEL } :
+        id === 'qwen' && filter?.length === 1 && env.QWEN_ALIAS?.trim()
         ? { id: env.QWEN_ALIAS.trim(), upstreamId: filter[0] } : null,
     });
   }
@@ -127,7 +128,7 @@ async function readRequest(req) {
 
 async function callProvider(provider, path, signal, body) {
   const headers = { accept: body?.stream ? 'text/event-stream' : 'application/json' };
-  if (provider.key && (provider.id !== 'deepseek' || body)) headers.authorization = 'Bearer ' + provider.key;
+  if (provider.key) headers.authorization = 'Bearer ' + provider.key;
   if (body) headers['content-type'] = 'application/json';
   const url = new URL(path, provider.url);
   const options = {
@@ -150,13 +151,10 @@ async function callProvider(provider, path, signal, body) {
   const status = response.status;
   const retryAfter = response.headers.get('retry-after');
   const headersOut = retryAfter ? { 'retry-after': retryAfter } : undefined;
-  if (provider.id === 'deepseek' && status === 401) {
-    provider.verified = false;
-    provider.catalog = {
-      state: 'unavailable', models: [], error: 'provider_auth_failed',
-      expiresAt: Date.now() + CATALOG_TTL_MS,
-    };
-    throw deepSeekAuthError();
+  if (provider.id === 'deepseek' && [401, 403, 429, 500, 502, 503, 504].includes(status)) {
+    const error = 'ovh_http_' + status;
+    provider.catalog = { state: 'unavailable', models: [], error, expiresAt: Date.now() + CATALOG_TTL_MS };
+    throw new ApiError(503, error, 'DeepSeek en OVHcloud no está disponible (HTTP ' + status + ').', headersOut);
   }
   if (status === 429) {
     throw new ApiError(429, 'provider_rate_limit', provider.id + ' alcanzó su límite de solicitudes.', headersOut);
@@ -167,8 +165,16 @@ async function callProvider(provider, path, signal, body) {
   throw new ApiError(502, 'provider_error', provider.id + ' devolvió HTTP ' + status + '.');
 }
 
-function deepSeekAuthError() {
-  return new ApiError(503, 'provider_auth_failed', 'DeepSeek rechazó la sesión del servidor. Hace falta renovar el userToken en Render.');
+async function probeDeepSeek(provider) {
+  const response = await callProvider(provider, 'chat/completions', AbortSignal.timeout(25_000), {
+    model: DEEPSEEK_MODEL, stream: false, max_tokens: 128,
+    messages: [{ role: 'user', content: 'Reply with the single word PONG.' }],
+  });
+  const result = await response.json();
+  if (!result.choices?.some(choice => typeof choice.message?.content === 'string' && choice.message.content.trim())) {
+    throw new ApiError(503, 'provider_unverified', 'OVHcloud no devolvió texto para DeepSeek.');
+  }
+  return [DEEPSEEK_MODEL];
 }
 
 async function loadCatalog(provider, timeout) {
@@ -183,42 +189,38 @@ async function loadCatalog(provider, timeout) {
 async function fetchCatalog(provider, timeout) {
   const signal = AbortSignal.timeout(timeout);
   try {
-    const response = await callProvider(provider, 'models', signal);
-    const result = await response.json();
-    if (!Array.isArray(result?.data)) throw new Error('Respuesta de catálogo inválida.');
-    const ids = new Set();
-    for (const entry of result.data) {
-      if (typeof entry?.id !== 'string' || !entry.id) continue;
-      if (provider.allowedModels && !provider.allowedModels.has(entry.id)) continue;
-      if (provider.id === 'gemini' && entry.gemini?.is_available === false) continue;
-      ids.add(entry.id);
-    }
-    if (provider.id === 'deepseek' && !provider.verified && ids.has(DEEPSEEK_MODEL)) {
-      const marker = 'VERTICE-' + crypto.randomUUID().slice(0, 8);
-      const result = await callProvider(provider, 'chat/completions', AbortSignal.timeout(30_000), {
-        model: DEEPSEEK_MODEL, stream: false, max_tokens: 64,
-        messages: [{ role: 'user', content: 'Repeat exactly this text: ' + marker }],
-      });
-      const probe = await result.json();
-      if (!probe.choices?.some(choice => typeof choice.message?.content === 'string' && choice.message.content.includes(marker))) {
-        throw new ApiError(503, 'provider_unverified', 'El proxy de DeepSeek no superó la prueba de respuesta.');
-      }
-      provider.verified = true;
-    }
+    const ids = provider.id === 'deepseek'
+      ? await probeDeepSeek(provider)
+      : await fetchModelIds(provider, signal);
     const models = [...ids].map(id => ({
       id: provider.id === 'gpt' ? GPT_ALIAS : provider.id + '/' + (provider.alias?.id ?? id),
       object: 'model',
       created: 0,
       owned_by: provider.id === 'gpt' ? 'openai' : provider.id,
     }));
-    const catalog = { state: models.length ? 'ok' : 'empty', models, expiresAt: Date.now() + CATALOG_TTL_MS };
+    const ttl = provider.id === 'deepseek' ? DEEPSEEK_PROBE_TTL_MS : CATALOG_TTL_MS;
+    const catalog = { state: models.length ? 'ok' : 'empty', models, expiresAt: Date.now() + ttl };
     provider.catalog = catalog;
     return catalog;
   } catch (error) {
-    const unavailable = { state: 'unavailable', models: [], error: signal.aborted || error.name === 'TimeoutError' ? 'provider_timeout' : error.code ?? 'provider_error' };
+    const unavailable = { state: 'unavailable', models: [], error: error.name === 'TimeoutError' ? 'provider_timeout' : error.code ?? 'provider_error' };
     if (provider.id === 'deepseek') provider.catalog = { ...unavailable, expiresAt: Date.now() + CATALOG_TTL_MS };
     return unavailable;
   }
+}
+
+async function fetchModelIds(provider, signal) {
+  const response = await callProvider(provider, 'models', signal);
+  const result = await response.json();
+  if (!Array.isArray(result?.data)) throw new Error('Respuesta de catálogo inválida.');
+  const ids = new Set();
+  for (const entry of result.data) {
+    if (typeof entry?.id !== 'string' || !entry.id) continue;
+    if (provider.allowedModels && !provider.allowedModels.has(entry.id)) continue;
+    if (provider.id === 'gemini' && entry.gemini?.is_available === false) continue;
+    ids.add(entry.id);
+  }
+  return ids;
 }
 
 function resolveModel(config, modelId) {
@@ -232,10 +234,6 @@ function resolveModel(config, modelId) {
   }
   if (!provider.enabled) {
     throw new ApiError(503, 'provider_disabled', 'El proveedor ' + provider.id + ' todavía no está configurado.');
-  }
-  if (provider.id === 'deepseek' && !provider.verified) {
-    if (provider.catalog?.error === 'provider_auth_failed') throw deepSeekAuthError();
-    throw new ApiError(503, 'provider_unverified', 'DeepSeek todavía está pendiente de una prueba de respuesta.');
   }
   const model = provider.alias?.id === requestedModel ? provider.alias.upstreamId : requestedModel;
   if (provider.allowedModels && !provider.allowedModels.has(model)) {
@@ -252,6 +250,12 @@ async function chat(req, res, config) {
     throw new ApiError(400, 'invalid_request', 'Enviá model, messages y, opcionalmente, stream como booleano.');
   }
   const { provider, model } = resolveModel(config, body.model);
+  if (provider.id === 'deepseek') {
+    const catalog = await loadCatalog(provider, config.catalogTimeout);
+    if (catalog.state !== 'ok') {
+      throw new ApiError(503, catalog.error ?? 'provider_unverified', 'DeepSeek en OVHcloud no está disponible.');
+    }
+  }
   const imageInput = body.messages.some(message => Array.isArray(message.content) &&
     message.content.some(part => part?.type === 'image_url'));
   if (imageInput) {

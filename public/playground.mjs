@@ -10,7 +10,7 @@ const ui = Object.fromEntries([
 ].map(id => [id, byId(id)]));
 
 const storageKey = 'vertice-playground-chats-v1';
-const deepSeek = 'deepseek/deepseek-v4-flash-nothinking';
+const deepSeek = 'deepseek/deepseek-v4.1-flash';
 const catalogRetryMs = 32_000;
 const names = new Map([
   ['gpt6', 'GPT‑6'],
@@ -18,7 +18,7 @@ const names = new Map([
   ['qwen/qwen3', 'Qwen3'],
   ['nvidia/nemotron3-omni-30b', 'Nemotron 3 Nano Omni'],
   ['notrack/notrack-uncensored', 'NoTrack'],
-  [deepSeek, 'DeepSeek Web · V4 Flash'],
+  [deepSeek, 'DeepSeek V4.1 Flash · OVHcloud'],
 ]);
 const modelName = id => names.get(id) ?? id;
 const mobile = matchMedia('(max-width: 720px)');

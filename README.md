@@ -10,6 +10,7 @@ Pasarela de chat compatible con OpenAI para GPT, Gemini y Qwen. Código de Picol
 | `gemini/` | [Gemini Web Proxy](https://github.com/Avasz/gemini-web-to-openai-proxy) | `http://127.0.0.1:8085/v1` | `GEMINI_API_KEY` |
 | `qwen/` | [Free.ai](https://free.ai/api/) | `https://api.free.ai/v1` | Opcional (`QWEN_API_KEY`) |
 | `nvidia/nemotron3-omni-30b` | OVHcloud AI Endpoints | `https://oai.endpoints.kepler.ai.cloud.ovh.net/v1` | Opcional (`OVH_AI_ENDPOINTS_ACCESS_TOKEN`) |
+| `deepseek/deepseek-v4.1-flash` | OVHcloud AI Endpoints | `https://oai.endpoints.kepler.ai.cloud.ovh.net/v1` | Ninguna |
 
 El catálogo muestra `gpt6` cuando el proxy anuncia `gpt-6`. Gemini se conecta en modo invitado y el catálogo oculta los modelos que el proxy declara inaccesibles. Qwen se publica como `qwen/qwen3`. El endpoint identifica el modelo servido en el campo `model` de la respuesta. `/v1/providers` comprueba el catálogo y `npm run smoke` prueba el chat para cada modelo publicado.
 
@@ -64,12 +65,8 @@ con una parte `image_url` reciben HTTP 400.
 de NoTrack. Configurala solo en un despliegue que cumpla sus condiciones de
 acceso. Sin la clave, NoTrack no figura en el catálogo.
 
-### DeepSeek Web
+### DeepSeek en OVHcloud
 
-Configurá `DEEPSEEK_BASE_URL` con la URL HTTPS de tu instancia de [ds2api](https://github.com/CJackHwang/ds2api)
-terminada en `/v1` y guardá el `userToken` como secreto `DEEPSEEK_USER_TOKEN`.
-Vértice envía el token como Bearer al proxy. Para que ds2api use Direct Token,
-el token debe quedar fuera de la lista `config.keys` de ds2api.
-
-El catálogo incorpora `deepseek/deepseek-v4-flash-nothinking` después de que
-el modelo aparece en ds2api y su primera respuesta supera una prueba de texto.
+Vértice publica `deepseek/deepseek-v4.1-flash` cuando el endpoint de OVHcloud
+devuelve texto con el modelo `DeepSeek-V4.1-Flash-1017` en una prueba sin credenciales.
+Si la prueba falla, el selector lo muestra como no disponible.
