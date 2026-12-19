@@ -1,2 +1,2 @@
-qwen-webapi @ git+https://github.com/starreeze/qwen-webapi.git@5f6485c96b7b397b47bce374879ff31c24ef5e8e
+qwen-webapi==0.1.2
 gunicorn==23.0.0
