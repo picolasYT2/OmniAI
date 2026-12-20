@@ -323,6 +323,39 @@ async function chat(req, res, config) {
 }
 
 const config = readConfig(process.env);
+const selftest = { running: false, results: [] };
+
+async function runSelftest(config) {
+  const provider = config.providers.get('duck');
+  if (!provider?.enabled) throw new Error('duck deshabilitado');
+  const messages = [{ role: 'user', content: 'Respondé solo con la palabra PONG.' }];
+  for (const model of provider.allowedModels) {
+    const row = { model: 'duck/' + model };
+    for (const mode of ['plain', 'stream']) {
+      const started = Date.now();
+      try {
+        const signal = AbortSignal.timeout(150_000);
+        const response = await callProvider(provider, 'chat/completions', signal, {
+          model, messages, stream: mode === 'stream',
+        });
+        let text = '';
+        if (mode === 'plain') {
+          text = (await response.json()).choices?.[0]?.message?.content ?? '';
+        } else {
+          const raw = await response.text();
+          for (const line of raw.split('\n')) {
+            if (!line.startsWith('data:') || line.includes('[DONE]')) continue;
+            try { text += JSON.parse(line.slice(5)).choices?.[0]?.delta?.content ?? ''; } catch {}
+          }
+        }
+        row[mode] = { ok: Boolean(text.trim()), ms: Date.now() - started, reply: text.trim().slice(0, 60) };
+      } catch (error) {
+        row[mode] = { ok: false, ms: Date.now() - started, error: error.code ?? error.name, detail: String(error.message).slice(0, 120) };
+      }
+    }
+    selftest.results.push(row);
+  }
+}
 const work = createWorkService({
   dbPath: process.env.WORK_DB_PATH || './data/work.sqlite',
   hasModel(id) {
@@ -401,6 +434,19 @@ const server = createServer(async (req, res) => {
         data: catalogs.flatMap(catalog => catalog.models),
         ...(qwenWebError ? { qwen_web_error: QWEN_WEB_ERRORS.get(qwenWebError) ?? QWEN_WEB_ERRORS.get('qwen_web_upstream_error') } : {}),
       });
+      return;
+    }
+    // TEMPORAL: autoprueba de los modelos de Duck desde Render. Se elimina tras las pruebas.
+    if (req.method === 'GET' && path === '/v1/selftest') {
+      const token = process.env.DUCK_SELFTEST_TOKEN;
+      if (!token || url.searchParams.get('token') !== token) throw new ApiError(404, 'not_found', 'Ruta inexistente.');
+      if (url.searchParams.get('start') === '1' && !selftest.running) {
+        selftest.running = true;
+        selftest.results = [];
+        runSelftest(config).catch(error => selftest.results.push({ fatal: String(error?.message ?? error) }))
+          .finally(() => { selftest.running = false; });
+      }
+      sendJson(res, 200, selftest);
       return;
     }
     if (req.method === 'POST' && path === '/v1/chat/completions') {
