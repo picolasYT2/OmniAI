@@ -325,12 +325,12 @@ async function chat(req, res, config) {
 const config = readConfig(process.env);
 const selftest = { running: false, results: [] };
 
-async function runSelftest(config) {
-  const provider = config.providers.get('duck');
-  if (!provider?.enabled) throw new Error('duck deshabilitado');
+async function runSelftest(config, providerId) {
+  const provider = config.providers.get(providerId);
+  if (!provider?.enabled) throw new Error(providerId + ' deshabilitado');
   const messages = [{ role: 'user', content: 'Respondé solo con la palabra PONG.' }];
   for (const model of provider.allowedModels) {
-    const row = { model: 'duck/' + model };
+    const row = { model: providerId + '/' + model };
     for (const mode of ['plain', 'stream']) {
       const started = Date.now();
       try {
@@ -443,7 +443,7 @@ const server = createServer(async (req, res) => {
       if (url.searchParams.get('start') === '1' && !selftest.running) {
         selftest.running = true;
         selftest.results = [];
-        runSelftest(config).catch(error => selftest.results.push({ fatal: String(error?.message ?? error) }))
+        runSelftest(config, url.searchParams.get('provider') === 'glm' ? 'glm' : 'duck').catch(error => selftest.results.push({ fatal: String(error?.message ?? error) }))
           .finally(() => { selftest.running = false; });
       }
       sendJson(res, 200, selftest);
