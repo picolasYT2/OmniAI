@@ -64,7 +64,7 @@ class ApiError extends Error {
 
 function readConfig(env) {
   const providers = new Map();
-  for (const id of ['gpt', 'gemini', 'qwen', 'nvidia', 'notrack', 'qwen-web']) {
+  for (const id of ['gpt', 'gemini', 'qwen', 'nvidia', 'notrack', 'qwen-web', 'duck']) {
     const prefix = id.toUpperCase().replaceAll('-', '_');
     const key = (id === 'nvidia' ? env.OVH_AI_ENDPOINTS_ACCESS_TOKEN :
       id === 'qwen-web' ? env.QWEN_WEB_BRIDGE_KEY : env[prefix + '_API_KEY'])?.trim();
@@ -85,7 +85,10 @@ function readConfig(env) {
       allowedModels: id === 'gpt' ? new Set([GPT_MODEL]) :
         id === 'nvidia' ? new Set([NEMOTRON_MODEL]) :
           id === 'qwen-web' ? new Set(['qwen3-max']) :
-          id === 'notrack' ? new Set(['notrack-uncensored']) : filter?.length ? new Set(filter) : null,
+          id === 'notrack' ? new Set(['notrack-uncensored']) :
+          // Duck solo expone los IDs que pasaron las pruebas (DUCK_MODELS); sin lista no muestra ninguno.
+          id === 'duck' ? new Set(filter ?? []) :
+          filter?.length ? new Set(filter) : null,
       alias: id === 'qwen' && filter?.length === 1 && env.QWEN_ALIAS?.trim()
         ? { id: env.QWEN_ALIAS.trim(), upstreamId: filter[0] } : null,
     });

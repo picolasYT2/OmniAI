@@ -17,6 +17,16 @@ const names = new Map([
   ['qwen-web/qwen3-max', 'Qwen3 Max · Web'],
   ['nvidia/nemotron3-omni-30b', 'Nemotron 3 Nano Omni'],
   ['notrack/notrack-uncensored', 'NoTrack'],
+  ['duck/gpt-5.6-luna', 'GPT-5.6 Luna · Duck'],
+  ['duck/gpt-5.6-terra', 'GPT-5.6 Terra · Duck'],
+  ['duck/gpt-5.6-sol', 'GPT-5.6 Sol · Duck'],
+  ['duck/gpt-5.4-mini', 'GPT-5.4 mini · Duck'],
+  ['duck/claude-sonnet-4-6', 'Claude Sonnet 4.6 · Duck'],
+  ['duck/claude-haiku-4-5', 'Claude Haiku 4.5 · Duck'],
+  ['duck/claude-opus-4-8', 'Claude Opus 4.8 · Duck'],
+  ['duck/mistral-small-2603', 'Mistral Small 4 · Duck'],
+  ['duck/tinfoil/gpt-oss-120b', 'gpt-oss 120B · Duck'],
+  ['duck/tinfoil/gemma4-31b', 'Gemma 4 31B · Duck'],
 ]);
 const modelName = id => names.get(id) ?? id;
 const mobile = matchMedia('(max-width: 720px)');
