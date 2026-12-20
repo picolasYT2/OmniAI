@@ -27,6 +27,11 @@ const names = new Map([
   ['duck/mistral-small-2603', 'Mistral Small 4 · Duck'],
   ['duck/tinfoil/gpt-oss-120b', 'gpt-oss 120B · Duck'],
   ['duck/tinfoil/gemma4-31b', 'Gemma 4 31B · Duck'],
+  ['glm/glm-5.3', 'GLM-5.3'],
+  ['glm/glm-5.2', 'GLM-5.2'],
+  ['glm/GLM-5-Turbo', 'GLM-5 Turbo'],
+  ['glm/GLM-5v-Turbo', 'GLM-5v Turbo'],
+  ['glm/glm-4.7', 'GLM-4.7'],
 ]);
 const modelName = id => names.get(id) ?? id;
 const mobile = matchMedia('(max-width: 720px)');
