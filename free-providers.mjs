@@ -2,9 +2,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const FREE_MODEL_PLAN = new Set(['claude-haiku-5.5', 'gpt-6.2-astra', 'gpt-6-luna', 'grok-4.7', 'glm-5.3-flash', 'deepseek-v4.1-flash-1017']);
 const FINAL_FREE_PLAN = new Set(['openai/gpt-6-luna', 'deepseek/deepseek-v4-flash']);
-const NEW_SOURCES = ['freemodel', 'finalrouter', 'unorouter', 'literouter'];
+const NEW_SOURCES = ['freemodel', 'finalrouter', 'unorouter', 'literouter', 'groq', 'sambanova'];
 
 const SOURCES = [
+  ['groq', 'https://api.groq.com/openai/v1/', 'GROQ_API_KEY'],
+  ['sambanova', 'https://api.sambanova.ai/v1/', 'SAMBANOVA_API_KEY'],
   ['xkiro', 'https://api.xkiro.com/v1/', 'XKIRO_API_KEY'],
   ['tokenharbor', 'https://tokenharbor.ai/v1/', 'TOKENHARBOR_API_KEY'],
   ['freeai', 'https://api.free.ai/v1/', 'FREE_AI_API_KEY'],
@@ -22,6 +24,8 @@ export const isQwenModel = id => typeof id === 'string' && /(?:^|[\/_.:-])qwen/i
 
 function isFree(source, entry) {
   if (typeof entry?.id !== 'string' || !/^[a-zA-Z0-9_./:-]{1,180}$/.test(entry.id) || isQwenModel(entry.id)) return false;
+  if (source === 'groq') return ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'].includes(entry.id);
+  if (source === 'sambanova') return ['gpt-oss-120b', 'gemma-4-31B-it'].includes(entry.id);
   if (source === 'literouter') return entry.id.endsWith(':free') && entry.free === true && entry.type === 'chat';
   if (source === 'tokenharbor') return entry.id.endsWith(':free');
   if (source === 'freemodel') return entry.type === 'chat' && FREE_MODEL_PLAN.has(entry.id);
@@ -112,6 +116,7 @@ function modelIdentity(provider, model) {
   if (['rerouter', 'experiential', ...NEW_SOURCES].includes(provider.id)) {
     if (id === 'claude-haiku-5-5' || id === 'claude-haiku-5.5') return 'anthropic/claude-haiku-5.5';
     if (/^gpt-6(?:\.\d+)?-(luna|sol|astra|terra)$/.test(id)) return 'openai/' + id;
+    if (id === 'gpt-oss-120b') return 'openai/gpt-oss-120b';
     if (id === 'gemma-4-31b-it') return 'google/' + id;
     if (id === 'grok-4.7') return 'xai/' + id;
     if (id === 'glm-5.3-flash') return 'z-ai/' + id;
@@ -219,7 +224,7 @@ export async function verifyFreeProvider(provider) {
         if (plain !== 'ok') {
           plain = await probe(provider, upstream, false, matchesModel);
           provider.results.set(model, { plain, stream: 'not_tested' });
-          if (plain === 'ok' && ['unorouter', 'literouter'].includes(provider.id)) {
+          if (plain === 'ok' && ['unorouter', 'literouter', 'groq', 'sambanova'].includes(provider.id)) {
             await delay(provider.id === 'literouter' ? 8_000 : 63_000, undefined, { ref: false });
           }
         }
