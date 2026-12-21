@@ -45,7 +45,7 @@ const names = new Map([
 ]);
 const modelName = id => {
   if (typeof id !== 'string') return '';
-  const label = id.replace(/:free$/i, '');
+  const label = id.replace(/^(?:freeai|free)\//i, '').replace(/:free$/i, '');
   return names.get(id) ?? names.get(label) ?? label;
 };
 const mobile = matchMedia('(max-width: 720px)');
