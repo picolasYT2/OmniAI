@@ -150,9 +150,79 @@ function renderTraffic(traffic) {
     : 'Sin peticiones finalizadas.';
 }
 
+const stateNames = { ok: 'Operativo', degraded: 'Degradado', offline: 'Sin éxito', no_data: 'Sin datos' };
+const phaseClock = new Intl.DateTimeFormat('es-AR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Buenos_Aires' });
+let currentSegment = null;
+let segments = [];
+
+function selectInterval(index, focus = false) {
+  currentSegment = Math.max(0, Math.min(segments.length - 1, index));
+  const bar = byId('availability-bars');
+  const item = segments[currentSegment];
+  if (!item) return;
+  for (const [i, button] of Array.from(bar.children).entries()) {
+    button.tabIndex = i === currentSegment ? 0 : -1;
+    button.setAttribute('aria-pressed', String(i === currentSegment));
+  }
+  const interval = phaseClock.format(item.from) + '–' + phaseClock.format(item.until);
+  byId('availability-detail').textContent = item.state === 'no_data' ? interval + ' · Sin peticiones finalizadas' :
+    interval + ' · ' + n.format(item.success) + ' exitosas de ' + n.format(item.success + item.failed);
+  if (focus) bar.children[currentSegment].focus();
+}
+
+function renderMonitor(data) {
+  const monitor = data.monitoring;
+  if (!monitor) return;
+  const { recent, first_token_ms, first_token_samples } = monitor;
+  const traffic = data.traffic;
+  const percentage = (success, completed) => completed ? n.format(success / completed * 100) + '%' : '—';
+  const normal = data.status === 'ok';
+  byId('system-summary').dataset.state = normal ? 'ok' : 'degraded';
+  byId('system-symbol').textContent = normal ? '✓' : '!';
+  byId('system-title').textContent = normal ? 'Sistema operativo' : 'Servicio parcialmente degradado';
+  const description = normal ? 'La API está respondiendo.' : 'La API responde, con incidencias en algunas rutas.';
+  byId('system-description').textContent = description + ' ' + n.format(recent.requests) + ' peticiones en los últimos 15 min' +
+    (recent.completed ? ' · ' + percentage(recent.success, recent.completed) + ' exitosas de las finalizadas.' : '.');
+  byId('system-updated').dateTime = new Date(data.updated_at).toISOString();
+  byId('system-updated').textContent = dates.format(data.updated_at) + ' · AR';
+  byId('observed-rate').textContent = monitor.availability_percent == null ? '—' : n.format(monitor.availability_percent) + '%';
+  byId('observed-count').textContent = monitor.availability.filter(segment => segment.state !== 'no_data').length + ' de 48 intervalos con datos';
+  byId('first-token').textContent = first_token_ms == null ? '—' : n.format(first_token_ms) + ' ms';
+  byId('first-token-note').textContent = first_token_samples ? 'Mediana · ' + n.format(first_token_samples) + ' muestras SSE' : 'Sin muestras SSE';
+  byId('tracked-models').textContent = n.format(data.models.length);
+  byId('monitor-requests').textContent = n.format(traffic.requests);
+  byId('monitor-success').textContent = traffic.completed ? percentage(traffic.success, traffic.completed) + ' exitosas' : 'Sin peticiones finalizadas';
+  segments = monitor.availability;
+  const bar = byId('availability-bars');
+  if (bar.children.length !== segments.length) {
+    bar.replaceChildren(...segments.map((item, index) => {
+      const button = elt('button');
+      button.type = 'button';
+      button.tabIndex = index === segments.length - 1 ? 0 : -1;
+      button.addEventListener('click', () => selectInterval(index));
+      button.addEventListener('focus', () => selectInterval(index));
+      button.addEventListener('keydown', event => {
+        const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: segments.length - 1 }[event.key];
+        if (next == null) return;
+        event.preventDefault();
+        selectInterval(next, true);
+      });
+      return button;
+    }));
+  }
+  for (const [index, item] of segments.entries()) {
+    const button = bar.children[index];
+    button.dataset.state = item.state;
+    button.title = phaseClock.format(item.from) + '–' + phaseClock.format(item.until) + ' · ' + stateNames[item.state];
+    button.setAttribute('aria-label', button.title);
+  }
+  if (currentSegment != null) selectInterval(currentSegment);
+}
+
 function render(data) {
   snapshot = data;
   renderTraffic(data.traffic);
+  renderMonitor(data);
   refreshedAt = Date.now();
   byId('service-status').replaceChildren(badge(data.status));
   byId('service-note').textContent = data.status === 'degraded' ? 'La API responde; hay incidencias en rutas.' : 'La API está respondiendo.';
@@ -182,6 +252,11 @@ async function refresh() {
     byId('freshness').textContent = snapshot ? 'Datos sin actualizar · ' + dates.format(snapshot.updated_at) : 'No se pudieron cargar los datos';
     byId('service-status').replaceChildren(badge('offline'));
     byId('service-note').textContent = 'El panel no pudo consultar la API.';
+    byId('system-summary').dataset.state = 'no_data';
+    byId('system-symbol').textContent = '·';
+    byId('system-title').textContent = 'Estado sin actualizar';
+    byId('system-description').textContent = 'El panel no pudo consultar la API.';
+
   } finally {
     byId('refresh').removeAttribute('aria-busy');
     fetching = false;

@@ -20,7 +20,7 @@
   </header>
   <div class="instrument">
   <aside class="instrument-nav" aria-label="Secciones del dashboard">
-    <a href="#title" aria-current="location">Vista general</a>
+    <a href="#estado" aria-current="location">Estado</a>
     <a href="#map-title">Conexiones</a>
     <a href="#modelos">Modelos</a>
     <a href="#benchmarks">Benchmarks</a>
@@ -31,6 +31,34 @@
     <section class="intro" aria-labelledby="title">
       <div><h1 id="title">Dashboard</h1><p>Estado de la API, modelos y tráfico de Vértice.</p></div>
       <div class="live"><span id="freshness" role="status">Conectando…</span><button id="refresh" type="button" aria-label="Actualizar datos" title="Actualizar datos">↻</button></div>
+    </section>
+
+    <section class="system-monitor" id="estado" aria-labelledby="monitor-heading">
+      <div class="monitor-bar">
+        <h2 id="monitor-heading">Estado del sistema</h2>
+        <div><span class="auto-refresh"><i aria-hidden="true"></i> Cada 30 s</span><a class="monitor-json" href="/v1/dashboard">API JSON →</a></div>
+      </div>
+      <div class="system-summary" id="system-summary" data-state="no_data" aria-live="polite">
+        <span id="system-symbol" class="system-symbol" aria-hidden="true">·</span>
+        <div><h3 id="system-title">Consultando el servicio</h3><p id="system-description">Cargando métricas.</p></div>
+        <time id="system-updated">—</time>
+      </div>
+      <dl class="monitor-metrics">
+        <div><dt>Disponibilidad observada</dt><dd id="observed-rate">—</dd><small id="observed-count">Últimas 24 h</small></div>
+        <div><dt>Primer token</dt><dd id="first-token">—</dd><small id="first-token-note">Mediana de streaming</small></div>
+        <div><dt>Modelos monitoreados</dt><dd id="tracked-models">—</dd><small>Catálogo de Vértice</small></div>
+        <div><dt>Peticiones · 24 h</dt><dd id="monitor-requests">—</dd><small id="monitor-success">Todavía sin datos</small></div>
+      </dl>
+      <div class="panel availability">
+        <div class="panel-head"><h3>Disponibilidad · 24 h</h3>
+          <ul class="event-legend" aria-label="Leyenda">
+            <li data-state="ok">Operativo</li><li data-state="degraded">Degradado</li><li data-state="offline">Sin éxito</li><li data-state="no_data">Sin datos</li>
+          </ul>
+        </div>
+        <div id="availability-bars" class="availability-bars" aria-label="Disponibilidad por intervalos de treinta minutos"></div>
+        <div class="availability-caption"><span>Hace 24 horas</span><span id="availability-detail" aria-live="polite">Seleccioná un intervalo para ver el detalle.</span><span>Ahora</span></div>
+        <p class="muted">Se mide con las peticiones finalizadas. Los intervalos sin tráfico conservan el estado «Sin datos».</p>
+      </div>
     </section>
 
     <dl class="metrics">

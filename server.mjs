@@ -419,6 +419,8 @@ async function chat(req, res, config) {
   };
   const timeout = AbortSignal.timeout(config.chatTimeout);
   const finish = trackRequest(body.model, req);
+  const began = performance.now();
+  let firstTokenMs;
   let outcome = 'error';
   const client = new AbortController();
   const abort = () => { if (!res.writableFinished) client.abort(); };
@@ -434,7 +436,7 @@ async function chat(req, res, config) {
         throw new ApiError(502, 'invalid_provider_response', provider.id + ' no devolvió una secuencia SSE.');
       }
       res.writeHead(200, sseHeaders);
-      const monitor = observeStream();
+      const monitor = observeStream(() => { firstTokenMs = performance.now() - began; });
       await pipeline(Readable.fromWeb(response.body), monitor.stream, res);
       outcome = monitor.outcome();
       return;
@@ -455,7 +457,7 @@ async function chat(req, res, config) {
     throw new ApiError(502, 'provider_error', 'Falló la conexión o la respuesta de ' + provider.id + '.');
   } finally {
     res.off('close', abort);
-    finish(outcome);
+    finish(outcome, firstTokenMs);
   }
 }
 
