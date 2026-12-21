@@ -69,7 +69,7 @@ class ApiError extends Error {
 
 function readConfig(env) {
   const providers = new Map();
-  for (const id of ['gpt', 'gemini', 'nvidia', 'notrack', 'duck', 'glm', 'ovh']) {
+  for (const id of ['gpt', 'gemini', 'nvidia', 'notrack', 'ovh']) {
     const prefix = id.toUpperCase().replaceAll('-', '_');
     const key = (id === 'nvidia' || id === 'ovh' ? env.OVH_AI_ENDPOINTS_ACCESS_TOKEN : env[prefix + '_API_KEY'])?.trim();
     const base = id === 'notrack' ? (key ? 'https://api.notrack.ai/v1' : '') :

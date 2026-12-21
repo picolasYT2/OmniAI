@@ -6,17 +6,13 @@ const NEW_SOURCES = ['freemodel', 'finalrouter', 'unorouter', 'literouter', 'gro
 
 const DAHL_MODELS = new Set(['MiniMaxAI/MiniMax-M2.7', 'deepseek-ai/DeepSeek-V4-Flash-0731', 'zai-org/GLM-5.3-Flash']);
 const SOURCES = [
-  ['dahl', 'https://inference.dahl.global/v1/', 'DAHL_API_KEY'],
   ['groq', 'https://api.groq.com/openai/v1/', 'GROQ_API_KEY'],
-  ['sambanova', 'https://api.sambanova.ai/v1/', 'SAMBANOVA_API_KEY'],
   ['xkiro', 'https://api.xkiro.com/v1/', 'XKIRO_API_KEY'],
   ['tokenharbor', 'https://tokenharbor.ai/v1/', 'TOKENHARBOR_API_KEY'],
   ['freeai', 'https://api.free.ai/v1/', 'FREE_AI_API_KEY'],
   ['pirouter', 'https://api.pirouter.ai/v1/', 'PIROUTER_API_KEY'],
   ['rerouter', 'https://api.rerouter.dev/v1/', 'REROUTER_API_KEY'],
   ['experiential', 'https://api.experientiallabs.ai/v1/', 'EXPLABS_API_KEY'],
-  ['freemodel', 'https://freemodel.in/v1/', 'FREEMODEL_API_KEY'],
-  ['finalrouter', 'https://finalrouter.com/api/v1/', 'FINALROUTER_API_KEY'],
   ['literouter', 'https://api.literouter.com/v1/', 'LITEROUTER_API_KEY'],
   ['unorouter', 'https://api.unorouter.com/v1/', 'UNOROUTER_API_KEY'],
 ];
