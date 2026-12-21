@@ -80,3 +80,10 @@ requiere el sufijo `:free`. Al iniciar, el backend prueba ambas modalidades
 de respuesta y publica únicamente los modelos que devuelven texto en las dos.
 `/v1/providers` informa el resultado de las pruebas. El uso está sujeto a las
 cuotas gratuitas de cada cuenta.
+
+### Catálogo gratuito de Free.ai
+
+Guardá `FREE_AI_API_KEY` como secreto de Render. Vértice comprueba los modelos
+de chat propios que el catálogo de Free.ai anuncia con precio cero. Se publican
+con el prefijo `freeai/` después de una respuesta de prueba en ambos modos.
+La generación consume la cuota gratuita de la cuenta.

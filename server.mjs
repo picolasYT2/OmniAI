@@ -1,5 +1,5 @@
 import { createWorkService, WorkError } from './work/service.mjs';
-import { createFreeProviders, stillFree, verifiedFreeModels, verifyFreeProvider } from './free-providers.mjs';
+import { createFreeProviders, freeModelRoute, stillFree, verifiedFreeModels, verifyFreeProvider } from './free-providers.mjs';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
@@ -262,9 +262,8 @@ async function fetchModelIds(provider, signal) {
 }
 
 function resolveModel(config, modelId) {
-  const freeProvider = freeProviders.find(provider => provider.catalog?.models.has(modelId) &&
-    provider.results.get(modelId)?.plain === 'ok' && provider.results.get(modelId)?.stream === 'ok');
-  if (freeProvider) return { provider: freeProvider, model: modelId };
+  const freeRoute = freeModelRoute(freeProviders, modelId);
+  if (freeRoute) return freeRoute;
   const separator = modelId.indexOf('/');
   const isGpt = modelId === GPT_ALIAS;
   const providerId = isGpt ? 'gpt' : modelId.slice(0, separator);

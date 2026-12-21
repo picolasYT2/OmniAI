@@ -1,6 +1,7 @@
 const SOURCES = [
   ['xkiro', 'https://api.xkiro.com/v1/', 'XKIRO_API_KEY'],
   ['tokenharbor', 'https://tokenharbor.ai/v1/', 'TOKENHARBOR_API_KEY'],
+  ['freeai', 'https://api.free.ai/v1/', 'FREE_AI_API_KEY'],
 ];
 const CATALOG_TTL = 60_000;
 
@@ -8,6 +9,9 @@ function isFree(source, entry) {
   if (typeof entry?.id !== 'string' || !/^[a-zA-Z0-9_./:-]{1,180}$/.test(entry.id)) return false;
   if (source === 'tokenharbor') return entry.id.endsWith(':free');
   const price = entry.pricing;
+  if (source === 'freeai') {
+    return entry.owned_by === 'free.ai' && ['0', 0].includes(price?.prompt) && ['0', 0].includes(price?.completion);
+  }
   return entry.modality === 'chat' && entry.access_tier === 'free' &&
     !entry.long_context_threshold_tokens && price?.input === 0 && price.output === 0 &&
     (price.cache_read ?? 0) === 0 && (price.cache_write ?? 0) === 0;
@@ -54,7 +58,7 @@ function replyIsValid(reply) {
   return typeof reply === 'string' && /\bPONG\b/i.test(reply);
 }
 
-async function probe(provider, model, stream) {
+async function probe(provider, model, stream, matchesModel) {
   try {
     const signal = AbortSignal.timeout(15_000);
     const response = await fetch(new URL('chat/completions', provider.url), {
@@ -72,7 +76,7 @@ async function probe(provider, model, stream) {
     }
     if (!stream) {
       const data = await response.json();
-      return sameModel(model, data.model) && replyIsValid(data.choices?.[0]?.message?.content)
+      return matchesModel(data.model) && replyIsValid(data.choices?.[0]?.message?.content)
         ? 'ok' : 'invalid_response';
     }
     if (!response.headers.get('content-type')?.startsWith('text/event-stream')) {
@@ -90,7 +94,7 @@ async function probe(provider, model, stream) {
         const payload = line.slice(5).trim();
         if (payload === '[DONE]') { finished = true; continue; }
         const event = JSON.parse(payload);
-        if (event.error || (event.model && !sameModel(model, event.model))) return 'invalid_stream';
+        if (event.error || (event.model && !matchesModel(event.model))) return 'invalid_stream';
         if (event.model) identified = true;
         const choice = event.choices?.[0];
         if (typeof choice?.delta?.content === 'string') reply += choice.delta.content;
@@ -110,9 +114,17 @@ export async function verifyFreeProvider(provider) {
     await Promise.all(Array.from({ length: Math.min(2, models.length) }, async () => {
       while (next < models.length) {
         const model = models[next++];
-        const plain = await probe(provider, model, false);
-        const stream = await probe(provider, model, true);
-        provider.results.set(model, { plain, stream });
+        let servedModel;
+        const matchesModel = value => {
+          if (provider.id !== 'freeai') return sameModel(model, value);
+          // Free.ai returns its backing model ID rather than the route in the catalog.
+          if (typeof value !== 'string' || !/^[a-zA-Z0-9_./:-]{1,180}$/.test(value)) return false;
+          servedModel ??= value;
+          return servedModel === value;
+        };
+        const plain = await probe(provider, model, false, matchesModel);
+        const stream = await probe(provider, model, true, matchesModel);
+        provider.results.set(model, { plain, stream, ...(servedModel ? { served_model: servedModel } : {}) });
         console.log('[free-model]', provider.id, model, plain, stream);
       }
     }));
@@ -124,8 +136,23 @@ export async function verifyFreeProvider(provider) {
   }
 }
 
+function isVerified(provider, model) {
+  const result = provider.results.get(model);
+  return result?.plain === 'ok' && result.stream === 'ok' && provider.catalog?.models.has(model);
+}
+
+export function freeModelRoute(providers, id) {
+  for (const provider of providers) {
+    if (provider.id === 'freeai' && !id.startsWith('freeai/')) continue;
+    const model = provider.id === 'freeai' ? id.slice('freeai/'.length) : id;
+    if (isVerified(provider, model)) return { provider, model };
+  }
+}
+
 export function verifiedFreeModels(provider) {
-  return Array.from(provider.results.entries()).filter(([id, result]) =>
-    result.plain === 'ok' && result.stream === 'ok' && provider.catalog?.models.has(id))
-    .map(([id]) => ({ id, object: 'model', created: 0, owned_by: provider.id }));
+  return Array.from(provider.results.keys()).filter(model => isVerified(provider, model))
+    .map(model => ({
+      id: provider.id === 'freeai' ? 'freeai/' + model : model,
+      object: 'model', created: 0, owned_by: provider.id,
+    }));
 }
