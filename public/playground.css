@@ -162,14 +162,24 @@ kbd { color: var(--muted); font: 11px ui-monospace, monospace; border: 1px solid
 .topbar { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.8fr) minmax(0,1fr); }
 .location { grid-column: 2; justify-content: center; text-align: center; }
 #chat-title { color: var(--text); font-weight: 650; display: block; }
-.model-control { grid-column: 3; justify-self: end; position: relative; display: block; background: transparent; border: 0; }
+.model-control { grid-column: 3; justify-self: end; max-width: 100%; position: relative; display: block; background: transparent; border: 0; }
 .model-picker summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; position: relative; white-space: nowrap; min-height: 39px; border: 1px solid var(--border); border-radius: 999px; padding: 6px 27px 6px 10px; background: #1d1010; font-size: 13px; font-weight: 670; }
 .model-picker summary::-webkit-details-marker { display: none; }
 .model-picker summary[aria-disabled="true"] { cursor: default; color: var(--muted); }
 .model-picker summary:hover, .model-picker[open] summary { border-color: #8c3e33; }
 .ai-logo { display: block; width: 17px; height: 17px; flex: none; object-fit: contain; }
-.ai-logo.openai { filter: invert(1); }
-.model-menu { position: absolute; z-index: 4; top: calc(100% + 8px); right: 0; width: min(218px, 80vw); padding: 5px; border: 1px solid #54302b; border-radius: 12px; background: #1e1110; box-shadow: 0 12px 30px #0008; }
+.ai-logo.invert-logo { filter: invert(1); }
+#model-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.model-menu {
+  position: absolute; z-index: 4; top: calc(100% + 8px); right: 0;
+  width: min(312px, calc(100vw - 30px)); max-height: min(440px, calc(100vh - 80px));
+  max-height: min(440px, calc(100dvh - 80px - env(safe-area-inset-bottom, 0px)));
+  overflow-y: auto; overscroll-behavior-y: contain; touch-action: pan-y;
+  scrollbar-width: thin; scrollbar-color: #935b50 #1e1110;
+  padding: 5px; border: 1px solid #54302b; border-radius: 12px; background: #1e1110; box-shadow: 0 12px 30px #0008;
+}
+.model-menu button:focus-visible { outline-offset: -2px; }
+.model-option-label { overflow-wrap: anywhere; }
 .model-menu button { width: 100%; text-align: left; display: flex; align-items: center; gap: 11px; min-height: 40px; padding: 8px 10px; border: 1px solid transparent; background: transparent; border-radius: 8px; font-size: 14px; }
 .model-menu button[aria-pressed="true"], .model-menu button:hover { border-color: #593329; background: #382018; }
 .model-menu button[aria-pressed="true"]::after { content: "✓"; color: var(--accent); margin-left: auto; }
@@ -207,6 +217,7 @@ kbd { color: var(--muted); font: 11px ui-monospace, monospace; border: 1px solid
   .model-picker summary { min-height: 36px; padding-right: 22px; font-size: 12px; gap: 6px; }
   .model-picker .chevron { right: 9px; }
   .model-picker .ai-logo { width: 15px; height: 15px; }
+  .model-menu button { min-height: 44px; }
   .composer-zone { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
   .sidebar { padding-top: max(23px, env(safe-area-inset-top)); }
 }

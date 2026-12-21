@@ -44,6 +44,14 @@ const playgroundAssets = new Map(await Promise.all([
   ['/model-gemini.svg', 'model-gemini.svg', 'image/svg+xml'],
   ['/model-nvidia.svg', 'model-nvidia.svg', 'image/svg+xml'],
   ['/model-qwen.svg', 'model-qwen.svg', 'image/svg+xml'],
+  ['/model-claude.svg', 'model-claude.svg', 'image/svg+xml'],
+  ['/model-cohere.svg', 'model-cohere.svg', 'image/svg+xml'],
+  ['/model-deepseek.svg', 'model-deepseek.svg', 'image/svg+xml'],
+  ['/model-meta.svg', 'model-meta.svg', 'image/svg+xml'],
+  ['/model-mistral.svg', 'model-mistral.svg', 'image/svg+xml'],
+  ['/model-reflection.svg', 'model-reflection.svg', 'image/svg+xml'],
+  ['/model-sensenova.svg', 'model-sensenova.svg', 'image/svg+xml'],
+  ['/model-zai.svg', 'model-zai.svg', 'image/svg+xml'],
 ].map(async ([route, file, type]) => {
   if (route === '/opencode.json') return [route, { content: Buffer.from(openCodeConfig), type }];
   let content = await readFile(new URL('./public/' + file, import.meta.url));

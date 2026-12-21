@@ -43,7 +43,11 @@ const names = new Map([
   ['ovh/Mistral-Small-3.2-24B-Instruct-2506', 'Mistral Small 3.2 24B'],
   ['ovh/gemma-4-26b-a4b', 'Gemma 4 26B'],
 ]);
-const modelName = id => names.get(id) ?? id;
+const modelName = id => {
+  if (typeof id !== 'string') return '';
+  const label = id.replace(/:free$/i, '');
+  return names.get(id) ?? names.get(label) ?? label;
+};
 const mobile = matchMedia('(max-width: 720px)');
 const chats = loadChats();
 const linkedModel = new URLSearchParams(location.search).get('model');
@@ -143,19 +147,41 @@ function deleteChat(chat) {
   if (!mobile.matches || document.body.classList.contains('drawer-open')) ui['new-chat'].focus();
 }
 
-const logoFiles = new Map([
-  ['gpt6', 'openai'],
-  ['gemini/gemini-auto', 'gemini'],
-  ['qwen/qwen3', 'qwen'],
-  ['qwen-web/qwen3-max', 'qwen'],
-  ['nvidia/nemotron3-omni-30b', 'nvidia'],
-]);
+const modelBrands = [
+  ['openai', /(?:^|\/)(?:openai\/|gpt)/i],
+  ['gemini', /(?:^|\/)(?:google\/|gemini|gemma)/i],
+  ['qwen', /(?:^|\/)qwen/i],
+  ['nvidia', /(?:^|\/)(?:nvidia\/|nemotron)/i],
+  ['claude', /(?:^|\/)(?:anthropic\/|claude)/i],
+  ['cohere', /^cohere\//i],
+  ['deepseek', /(?:^|\/)deepseek/i],
+  ['meta', /(?:^|\/)(?:meta\/|meta-llama|llama)/i],
+  ['mistral', /(?:^|\/)(?:mistralai\/|mistral)/i],
+  ['reflection', /^reflection\//i],
+  ['sensenova', /^sensenova\//i],
+  ['zai', /(?:^|\/)(?:z-ai\/|glm)/i],
+];
 
 function setModelLogo(image, id) {
-  const file = logoFiles.get(id);
-  image.hidden = !file;
-  image.className = 'ai-logo' + (file === 'openai' ? ' openai' : '');
-  if (file) image.src = '/model-' + file + '.svg';
+  image.hidden = typeof id !== 'string' || !id;
+  if (image.hidden) return;
+
+  const brand = modelBrands.find(([, match]) => match.test(id))?.[0];
+  image.className = 'ai-logo' + (brand === 'openai' || brand === 'zai' ? ' invert-logo' : '');
+  if (brand) {
+    image.src = '/model-' + brand + '.svg';
+    return;
+  }
+
+  const [vendor, model] = id.split('/');
+  const label = vendor === 'stealth' ? model ?? vendor : vendor;
+  const letters = label.replace(/[^a-z0-9]/gi, '').slice(0, 2).toUpperCase() || 'AI';
+  image.src = 'data:image/svg+xml,' + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">' +
+    '<rect width="32" height="32" rx="8" fill="#592e28"/>' +
+    '<text x="16" y="21" fill="#f8e9e2" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="700">' +
+    letters + '</text></svg>'
+  );
 }
 
 function draftPrompt(text) {
@@ -329,7 +355,7 @@ function updateModelPicker() {
     const image = element('img', 'ai-logo');
     image.alt = '';
     setModelLogo(image, model);
-    button.append(image, element('span', '', modelName(model)));
+    button.append(image, element('span', 'model-option-label', modelName(model)));
     button.addEventListener('click', () => {
       ui.model.value = model;
       ui.model.dispatchEvent(new Event('change'));
@@ -560,6 +586,16 @@ document.addEventListener('keydown', event => {
 });
 ui['model-trigger'].addEventListener('click', event => {
   if (ui['model-trigger'].getAttribute('aria-disabled') === 'true') event.preventDefault();
+});
+ui['model-picker'].addEventListener('toggle', () => {
+  if (!ui['model-picker'].open) return;
+  const menu = ui['model-menu'];
+  const selected = menu.querySelector('[aria-pressed="true"]');
+  if (!selected) return;
+  const top = selected.offsetTop;
+  const bottom = top + selected.offsetHeight;
+  if (top < menu.scrollTop) menu.scrollTop = top;
+  else if (bottom > menu.scrollTop + menu.clientHeight) menu.scrollTop = bottom - menu.clientHeight;
 });
 document.addEventListener('click', event => {
   if (!ui['model-picker'].contains(event.target)) ui['model-picker'].open = false;
