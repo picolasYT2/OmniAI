@@ -620,4 +620,6 @@ for (const suggestion of document.querySelectorAll('[data-prompt]')) {
 setDrawer(false, false);
 renderHistory();
 renderMessages();
+const examplePrompt = new URLSearchParams(location.search).get('prompt');
+if (requestedModel && examplePrompt?.trim() && examplePrompt.length <= 1000) draftPrompt(examplePrompt);
 loadCatalog();

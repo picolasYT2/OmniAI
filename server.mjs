@@ -29,6 +29,7 @@ const NEMOTRON_MODEL = 'nemotron3-omni-30b';
 const openCodeConfig = await readFile(new URL('./public/opencode.json', import.meta.url), 'utf8');
 const playgroundAssets = new Map(await Promise.all([
   ['/home', 'home.html', 'text/html'],
+  ['/visual.mjs', 'visual.mjs', 'text/javascript'],
   ['/dashboard', 'dashboard.html', 'text/html'],
   ['/dashboard.css', 'dashboard.css', 'text/css'],
   ['/dashboard-ui.mjs', 'dashboard-ui.mjs', 'text/javascript'],

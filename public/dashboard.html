@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#090c11">
+  <meta name="theme-color" content="#0c0c0c">
   <title>Dashboard · Vértice</title>
   <link rel="stylesheet" href="/dashboard.css">
   <script type="module" src="/dashboard-ui.mjs"></script>
@@ -18,6 +18,15 @@
     </nav>
     <a href="/playground" class="primary">Playground <span aria-hidden="true">↗</span></a>
   </header>
+  <div class="instrument">
+  <aside class="instrument-nav" aria-label="Secciones del dashboard">
+    <a href="#title" aria-current="location">Vista general</a>
+    <a href="#map-title">Conexiones</a>
+    <a href="#modelos">Modelos</a>
+    <a href="#benchmarks">Benchmarks</a>
+    <a href="#opencode">OpenCode</a>
+    <a class="instrument-return" href="/">Volver a Vértice →</a>
+  </aside>
   <main>
     <section class="intro" aria-labelledby="title">
       <div><h1 id="title">Dashboard</h1><p>Estado de la API, modelos y tráfico de Vértice.</p></div>
@@ -32,12 +41,37 @@
       <div><dt>CPU del proceso</dt><dd id="cpu">—</dd><small id="gpu">GPU · sin telemetría del proveedor</small></div>
     </dl>
 
+    <section class="overview" aria-label="Actividad de la API">
+      <div class="panel activity-panel">
+        <div class="panel-head"><div><h2>Peticiones por hora</h2><p>Actividad de chat y Work en las últimas 24 h.</p></div></div>
+        <div class="activity-chart">
+          <svg viewBox="0 0 600 110" preserveAspectRatio="none" role="img" aria-label="Peticiones registradas por hora">
+            <path class="chart-guides" d="M0 16H600 M0 42H600 M0 68H600 M0 94H600"/>
+            <path id="traffic-fill"></path><path id="traffic-line"></path>
+          </svg>
+          <div class="chart-range"><span>Hace 24 h</span><span>Ahora</span></div>
+        </div>
+        <p id="traffic-note" class="muted"></p>
+      </div>
+      <div class="panel reliability-panel">
+        <h2>Respuestas exitosas</h2>
+        <div class="gauge">
+          <svg viewBox="0 0 120 120" aria-hidden="true">
+            <circle cx="60" cy="60" r="48"></circle>
+            <circle id="success-arc" cx="60" cy="60" r="48" pathLength="100"></circle>
+          </svg>
+          <strong id="success-value">—</strong>
+        </div>
+        <p id="gauge-note" class="muted">Esperando actividad.</p>
+      </div>
+    </section>
+
     <div class="traffic">
       <section class="panel globe" aria-labelledby="map-title">
         <div class="panel-head"><div><h2 id="map-title">Mapa de conexiones</h2><p>Origen aproximado de las peticiones de chat en 24 h.</p></div><span class="map-period">24 h</span></div>
         <div class="map-stage">
           <svg id="map" viewBox="0 0 900 425" role="img" aria-label="Mapa de países con flechas hacia Vértice en Oregón">
-            <defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 1 L 9 5 L 0 9 L 2 5 Z" fill="#9dd3df"/></marker></defs>
+            <defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 1 L 9 5 L 0 9 L 2 5 Z" fill="#c8c8c8"/></marker></defs>
             <g id="map-grid"></g><path id="land"></path><g id="routes"></g><g id="map-origin"></g>
           </svg>
           <span class="map-label"><i></i> Vértice · Oregón</span>
@@ -77,6 +111,7 @@
       </section>
     </div>
   </main>
+  </div>
   <footer><a href="/">Vértice API</a><p>Las métricas de tráfico se reinician con la instancia de Render. Geolocalización por país con GeoLite2 de <a href="https://www.maxmind.com/" rel="noopener noreferrer">MaxMind</a>.</p><a href="/v1/models">Catálogo JSON ↗</a></footer>
 </body>
 </html>

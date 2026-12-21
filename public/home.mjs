@@ -1,3 +1,5 @@
+import { revealSections } from './visual.mjs';
+
 const byId = id => document.getElementById(id);
 const numbers = new Intl.NumberFormat('es-AR');
 const clock = new Intl.DateTimeFormat('es-AR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Buenos_Aires' });
@@ -162,3 +164,5 @@ for (const button of document.querySelectorAll('[data-copy]')) {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh(); });
 void refresh();
+
+revealSections('main > .section, .closing');

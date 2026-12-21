@@ -102,7 +102,12 @@ export function dashboardSnapshot(models, verified, degraded, offline) {
   const requests = new Map();
   const countries = new Map();
   const traffic = { requests: 0, success: 0, completed: 0, unknown: 0, countries: [] };
-  for (const bucket of buckets.values()) {
+  const interval = 3_600_000;
+  const first = now - DAY;
+  traffic.timeline = Array(24).fill(0);
+  for (const [key, bucket] of buckets) {
+    const index = Math.max(0, Math.min(23, Math.floor((key - first) / interval)));
+    traffic.timeline[index] += bucket.requests;
     traffic.requests += bucket.requests;
     traffic.success += bucket.success;
     traffic.completed += bucket.success + bucket.failures;

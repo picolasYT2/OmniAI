@@ -1,3 +1,5 @@
+import { revealSections } from './visual.mjs';
+
 const byId = id => document.getElementById(id);
 const n = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 });
 const dates = new Intl.DateTimeFormat('es-AR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Buenos_Aires' });
@@ -131,8 +133,26 @@ function renderModels() {
   byId('next').disabled = page + 1 >= pages;
   byId('catalog-page').textContent = models.length ? (page*pageSize+1) + '–' + Math.min((page+1)*pageSize, models.length) + ' de ' + models.length : '';
 }
+function renderTraffic(traffic) {
+  const timeline = traffic.timeline ?? [];
+  const max = Math.max(1, ...timeline);
+  const points = timeline.map((count, index) =>
+    [(index * 600 / Math.max(1, timeline.length - 1)).toFixed(1), (94 - count * 71 / max).toFixed(1)].join(','));
+  const line = points.length ? 'M' + points.join(' L') : '';
+  byId('traffic-line').setAttribute('d', line);
+  byId('traffic-fill').setAttribute('d', line ? line + ' L600,110 L0,110 Z' : '');
+  byId('traffic-note').textContent = traffic.requests ? n.format(traffic.requests) + ' peticiones registradas.' : 'Todavía no hay peticiones registradas.';
+  const rate = traffic.completed ? 100 * traffic.success / traffic.completed : 0;
+  byId('success-arc').style.strokeDashoffset = String(100 - rate);
+  byId('success-value').textContent = traffic.completed ? n.format(rate) + '%' : '—';
+  byId('gauge-note').textContent = traffic.completed
+    ? n.format(traffic.success) + ' de ' + n.format(traffic.completed) + ' finalizadas'
+    : 'Sin peticiones finalizadas.';
+}
+
 function render(data) {
   snapshot = data;
+  renderTraffic(data.traffic);
   refreshedAt = Date.now();
   byId('service-status').replaceChildren(badge(data.status));
   byId('service-note').textContent = data.status === 'degraded' ? 'La API responde; hay incidencias en rutas.' : 'La API está respondiendo.';
@@ -175,6 +195,12 @@ byId('prev').addEventListener('click', () => { page--; renderModels(); });
 byId('next').addEventListener('click', () => { page++; renderModels(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh(); });
 renderBenchmark('agentic');
+for (const link of document.querySelectorAll('.instrument-nav a[href^="#"]')) {
+  link.addEventListener('click', () => {
+    document.querySelector('.instrument-nav [aria-current]')?.removeAttribute('aria-current');
+    link.setAttribute('aria-current', 'location');
+  });
+}
 void refresh();
 setInterval(() => { if (!document.hidden) void refresh(); }, 30_000);
 setInterval(() => {
@@ -191,3 +217,5 @@ fetch('/dashboard-map.json').then(response => {
   byId('map-origin').append(vector('circle', { cx, cy, r: 9, class: 'hub-halo' }), vector('circle', { cx, cy, r: 4, class: 'map-dot' }));
   if (snapshot) renderMap(snapshot.traffic.countries, snapshot.traffic.unknown);
 }).catch(() => { byId('map-note').textContent = 'El mapa no se pudo cargar.'; });
+
+revealSections('.traffic, .catalog, .bottom');
