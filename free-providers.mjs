@@ -2,6 +2,9 @@ const SOURCES = [
   ['xkiro', 'https://api.xkiro.com/v1/', 'XKIRO_API_KEY'],
   ['tokenharbor', 'https://tokenharbor.ai/v1/', 'TOKENHARBOR_API_KEY'],
   ['freeai', 'https://api.free.ai/v1/', 'FREE_AI_API_KEY'],
+  ['pirouter', 'https://api.pirouter.ai/v1/', 'PIROUTER_API_KEY'],
+  ['rerouter', 'https://api.rerouter.dev/v1/', 'REROUTER_API_KEY'],
+  ['experiential', 'https://api.experientiallabs.ai/v1/', 'EXPLABS_API_KEY'],
 ];
 const CATALOG_TTL = 60_000;
 
@@ -9,6 +12,27 @@ function isFree(source, entry) {
   if (typeof entry?.id !== 'string' || !/^[a-zA-Z0-9_./:-]{1,180}$/.test(entry.id)) return false;
   if (source === 'tokenharbor') return entry.id.endsWith(':free');
   const price = entry.pricing;
+  if (source === 'pirouter') {
+    // PiRouter publishes list prices even on its promotional routes. Require
+    // a live offer and call its documented free-only alias.
+    const expiry = Date.parse(entry.expiration_date);
+    return /^openai\/gpt-[a-z0-9.-]+-free$/i.test(entry.id) && expiry > Date.now() &&
+      entry.architecture?.output_modalities?.includes('text');
+  }
+  if (source === 'rerouter') {
+    return entry.id.endsWith(':free') && !entry.image_params;
+  }
+  if (source === 'experiential') {
+    if (entry.supports_completions !== true || entry.emits_images === true) return false;
+    if (entry.id.endsWith(':free')) return true;
+    // The core allowance on regularly priced routes can fall through to
+    // purchased credits. A plain ID must be zero across the entire tariff.
+    return entry.input_cost_per_million_tokens_usd === 0 && entry.output_cost_per_million_tokens_usd === 0 &&
+      price?.input_nano_usd_per_million_tokens === 0 && price.output_nano_usd_per_million_tokens === 0 &&
+      Object.entries(price).every(([field, rate]) => field === 'long_context' && rate?.input_threshold_tokens
+        ? Object.entries(rate).every(([key, value]) => key === 'input_threshold_tokens' || value == null || value === 0)
+        : rate == null || rate === 0);
+  }
   if (source === 'freeai') {
     return entry.owned_by === 'free.ai' && ['0', 0].includes(price?.prompt) && ['0', 0].includes(price?.completion);
   }
@@ -39,6 +63,9 @@ async function freeCatalog(provider) {
     if (!Array.isArray(value?.data)) throw new Error('invalid_catalog');
     const models = new Map(value.data.filter(entry => isFree(provider.id, entry) &&
       entry.access?.available !== false && !entry.maintenance_until).map(entry => [entry.id, entry]));
+    for (const model of provider.results.keys()) {
+      if (!models.has(model)) provider.results.delete(model);
+    }
     provider.catalog = { models, expiresAt: Date.now() + CATALOG_TTL };
     return models;
   })().finally(() => { provider.pendingCatalog = undefined; });
@@ -50,8 +77,32 @@ export async function stillFree(provider, model) {
   catch { return false; }
 }
 
-function sameModel(id, value) {
-  return value === id || (id.endsWith(':free') && value === id.slice(0, -5));
+function cleanId(id) {
+  return id.replace(/^(freeai|free)\//i, '').replace(/(?::free|-free)$/i, '');
+}
+
+function upstreamId(provider, model) {
+  return provider.id === 'pirouter' ? cleanId(model).slice('openai/'.length) + ':free' : model;
+}
+
+function modelIdentity(provider, model) {
+  const id = cleanId(model).toLowerCase();
+  if (provider.id === 'rerouter' || provider.id === 'experiential') {
+    if (/^gpt-6(?:\.\d+)?-(luna|sol|astra|terra)$/.test(id)) return 'openai/' + id;
+    if (id === 'gemma-4-31b-it') return 'google/' + id;
+    if (id === 'deepseek-v4.1-flash-latest') return 'deepseek/' + id;
+    // Other unqualified aliases are provider-specific.
+    if (!id.includes('/')) return provider.id + '/' + id;
+  }
+  return id;
+}
+
+function sameModel(provider, id, value) {
+  if (typeof value !== 'string') return false;
+  if (value === id || value === upstreamId(provider, id) || cleanId(value) === cleanId(id)) return true;
+  return ['pirouter', 'rerouter', 'experiential'].includes(provider.id) &&
+    (modelIdentity(provider, value) === modelIdentity(provider, id) ||
+      (provider.id === 'pirouter' && cleanId(value) === cleanId(id).slice('openai/'.length)));
 }
 
 function replyIsValid(reply) {
@@ -109,21 +160,27 @@ async function probe(provider, model, stream, matchesModel) {
 
 export async function verifyFreeProvider(provider) {
   try {
-    const models = [...(await freeCatalog(provider)).keys()];
+    provider.error = undefined;
+    provider.testing = true;
+    const models = [...(await freeCatalog(provider)).keys()].filter(model => !isVerified(provider, model));
     let next = 0;
-    await Promise.all(Array.from({ length: Math.min(2, models.length) }, async () => {
+    await Promise.all(Array.from({ length: Math.min(provider.id === 'rerouter' ? 1 : 2, models.length) }, async () => {
       while (next < models.length) {
         const model = models[next++];
         let servedModel;
         const matchesModel = value => {
-          if (provider.id !== 'freeai') return sameModel(model, value);
+          if (provider.id === 'rerouter' && model === 'rerouter-auto:free') {
+            return typeof value === 'string' && /^[a-zA-Z0-9_./:-]{1,180}$/.test(value);
+          }
+          if (provider.id !== 'freeai') return sameModel(provider, model, value);
           // Free.ai returns its backing model ID rather than the route in the catalog.
           if (typeof value !== 'string' || !/^[a-zA-Z0-9_./:-]{1,180}$/.test(value)) return false;
           servedModel ??= value;
           return servedModel === value;
         };
-        const plain = await probe(provider, model, false, matchesModel);
-        const stream = await probe(provider, model, true, matchesModel);
+        const upstream = upstreamId(provider, model);
+        const plain = await probe(provider, upstream, false, matchesModel);
+        const stream = plain === 'ok' ? await probe(provider, upstream, true, matchesModel) : 'not_tested';
         provider.results.set(model, { plain, stream, ...(servedModel ? { served_model: servedModel } : {}) });
         console.log('[free-model]', provider.id, model, plain, stream);
       }
@@ -141,18 +198,30 @@ function isVerified(provider, model) {
   return result?.plain === 'ok' && result.stream === 'ok' && provider.catalog?.models.has(model);
 }
 
+function publicId(provider, model) {
+  if (provider.id === 'freeai') return 'freeai/' + model;
+  if (['pirouter', 'rerouter', 'experiential'].includes(provider.id)) return modelIdentity(provider, model);
+  return model;
+}
+
 export function freeModelRoute(providers, id) {
-  for (const provider of providers) {
-    if (provider.id === 'freeai' && !id.startsWith('freeai/')) continue;
-    const model = provider.id === 'freeai' ? id.slice('freeai/'.length) : id;
-    if (isVerified(provider, model)) return { provider, model };
-  }
+  const routes = providers.flatMap(provider => [...provider.results.keys()]
+    .filter(model => isVerified(provider, model))
+    .map(model => ({ provider, model: upstreamId(provider, model), catalogModel: model })));
+  const direct = routes.filter(({ provider, catalogModel }) => publicId(provider, catalogModel) === id);
+  const preferred = direct[0];
+  if (!preferred) return;
+  const identity = modelIdentity(preferred.provider, preferred.catalogModel);
+  const fallbacks = routes.filter(route => route.provider !== preferred.provider &&
+    route.provider.id !== 'freeai' && preferred.provider.id !== 'freeai' &&
+    modelIdentity(route.provider, route.catalogModel) === identity);
+  return { ...preferred, fallbacks };
 }
 
 export function verifiedFreeModels(provider) {
   return Array.from(provider.results.keys()).filter(model => isVerified(provider, model))
     .map(model => ({
-      id: provider.id === 'freeai' ? 'freeai/' + model : model,
+      id: publicId(provider, model),
       object: 'model', created: 0, owned_by: provider.id,
     }));
 }
