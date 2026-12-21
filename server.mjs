@@ -64,12 +64,12 @@ class ApiError extends Error {
 
 function readConfig(env) {
   const providers = new Map();
-  for (const id of ['gpt', 'gemini', 'qwen', 'nvidia', 'notrack', 'qwen-web', 'duck', 'glm']) {
+  for (const id of ['gpt', 'gemini', 'qwen', 'nvidia', 'notrack', 'qwen-web', 'duck', 'glm', 'ovh']) {
     const prefix = id.toUpperCase().replaceAll('-', '_');
-    const key = (id === 'nvidia' ? env.OVH_AI_ENDPOINTS_ACCESS_TOKEN :
+    const key = (id === 'nvidia' || id === 'ovh' ? env.OVH_AI_ENDPOINTS_ACCESS_TOKEN :
       id === 'qwen-web' ? env.QWEN_WEB_BRIDGE_KEY : env[prefix + '_API_KEY'])?.trim();
     const base = id === 'notrack' ? (key ? 'https://api.notrack.ai/v1' : '') :
-      id === 'nvidia' ? OVH_BASE :
+      id === 'nvidia' || id === 'ovh' ? OVH_BASE :
         env[prefix + '_BASE_URL']?.trim();
     const filter = env[prefix + '_MODELS']?.split(',').map(value => value.trim()).filter(Boolean);
     if (!base || (id === 'qwen-web' && !key)) {
@@ -87,7 +87,7 @@ function readConfig(env) {
           id === 'qwen-web' ? new Set(['qwen3-max']) :
           id === 'notrack' ? new Set(['notrack-uncensored']) :
           // Duck y GLM solo exponen los IDs que pasaron las pruebas (DUCK_MODELS); sin lista no muestra ninguno.
-          id === 'duck' || id === 'glm' ? new Set(filter ?? []) :
+          id === 'duck' || id === 'glm' || id === 'ovh' ? new Set(filter ?? []) :
           filter?.length ? new Set(filter) : null,
       alias: id === 'qwen' && filter?.length === 1 && env.QWEN_ALIAS?.trim()
         ? { id: env.QWEN_ALIAS.trim(), upstreamId: filter[0] } : null,
@@ -332,6 +332,7 @@ async function runSelftest(config, providerId) {
   for (const model of provider.allowedModels) {
     const row = { model: providerId + '/' + model };
     for (const mode of ['plain', 'stream']) {
+      for (let attempt = 0; attempt < 2; attempt++) {
       const started = Date.now();
       try {
         const signal = AbortSignal.timeout(150_000);
@@ -349,8 +350,13 @@ async function runSelftest(config, providerId) {
           }
         }
         row[mode] = { ok: Boolean(text.trim()), ms: Date.now() - started, reply: text.trim().slice(0, 60) };
+        break;
       } catch (error) {
         row[mode] = { ok: false, ms: Date.now() - started, error: error.code ?? error.name, detail: String(error.message).slice(0, 120) };
+        // OVH sin key limita a 2 peticiones por minuto por IP y modelo: esperar y reintentar una vez.
+        if (error.code === 'provider_rate_limit' && attempt === 0) { await delay(65_000); continue; }
+        break;
+      }
       }
     }
     selftest.results.push(row);
@@ -443,7 +449,7 @@ const server = createServer(async (req, res) => {
       if (url.searchParams.get('start') === '1' && !selftest.running) {
         selftest.running = true;
         selftest.results = [];
-        runSelftest(config, url.searchParams.get('provider') === 'glm' ? 'glm' : 'duck').catch(error => selftest.results.push({ fatal: String(error?.message ?? error) }))
+        runSelftest(config, ['glm', 'ovh'].includes(url.searchParams.get('provider')) ? url.searchParams.get('provider') : 'duck').catch(error => selftest.results.push({ fatal: String(error?.message ?? error) }))
           .finally(() => { selftest.running = false; });
       }
       sendJson(res, 200, selftest);

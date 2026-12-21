@@ -32,6 +32,16 @@ const names = new Map([
   ['glm/GLM-5-Turbo', 'GLM-5 Turbo'],
   ['glm/GLM-5v-Turbo', 'GLM-5v Turbo'],
   ['glm/glm-4.7', 'GLM-4.7'],
+  ['ovh/DeepSeek-V4.1-Flash-1017', 'DeepSeek V4.1 Flash'],
+  ['ovh/Qwen3.8-27B', 'Qwen3.8 27B'],
+  ['ovh/Qwen3.5-397B-A17B', 'Qwen3.5 397B'],
+  ['ovh/Qwen3.6-27B', 'Qwen3.6 27B'],
+  ['ovh/qwen3.6-35b-a3b', 'Qwen3.6 35B A3B'],
+  ['ovh/gpt-oss-120b', 'gpt-oss 120B'],
+  ['ovh/gpt-oss-20b', 'gpt-oss 20B'],
+  ['ovh/Meta-Llama-3_3-70B-Instruct', 'Llama 3.3 70B'],
+  ['ovh/Mistral-Small-3.2-24B-Instruct-2506', 'Mistral Small 3.2 24B'],
+  ['ovh/gemma-4-26b-a4b', 'Gemma 4 26B'],
 ]);
 const modelName = id => names.get(id) ?? id;
 const mobile = matchMedia('(max-width: 720px)');
