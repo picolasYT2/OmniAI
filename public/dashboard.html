@@ -111,7 +111,38 @@
     </div>
 
     <section id="modelos" class="panel catalog" aria-labelledby="catalog-title">
-      <div class="panel-head"><div><h2 id="catalog-title">Salud de los modelos</h2><p id="catalog-summary">Esperando el catálogo.</p></div><label class="search"><span class="sr-only">Buscar modelo</span><input id="search" type="search" placeholder="Buscar modelo o proveedor"></label></div>
+      <div class="panel-head">
+        <div><h2 id="catalog-title">Salud de los modelos</h2><p id="catalog-summary">Esperando el catálogo.</p></div>
+        <div class="catalog-actions">
+          <label class="search"><span class="sr-only">Buscar modelo</span><input id="search" type="search" placeholder="Buscar modelo o proveedor"></label>
+          <button class="primary" id="model-test-start" type="button" aria-controls="model-test">Probar todos los modelos <span aria-hidden="true">↗</span></button>
+        </div>
+      </div>
+      <div id="model-test" class="model-test" hidden>
+        <div class="test-overview">
+          <div class="test-ring">
+            <svg viewBox="0 0 112 112" aria-hidden="true">
+              <circle cx="56" cy="56" r="49"></circle>
+              <circle id="test-arc" cx="56" cy="56" r="49" pathLength="100" stroke-dasharray="0 100"></circle>
+            </svg>
+            <strong id="test-percent">—</strong>
+          </div>
+          <div class="test-copy">
+            <h3 id="test-title">Prueba del catálogo</h3>
+            <p id="test-status" role="status">Iniciando prueba…</p>
+            <progress id="test-progress" aria-label="Modelos probados"></progress>
+            <dl id="test-counts" class="test-counts" hidden>
+              <div><dt>Activos</dt><dd id="test-active">0</dd></div>
+              <div><dt>Con límite</dt><dd id="test-limited">0</dd></div>
+              <div><dt>Fallaron</dt><dd id="test-failed">0</dd></div>
+            </dl>
+          </div>
+        </div>
+        <details class="test-details" id="test-details" hidden>
+          <summary>Ver resultado por modelo</summary>
+          <ul id="test-models"></ul>
+        </details>
+      </div>
       <div class="table-wrap"><table>
         <thead><tr><th scope="col">Modelo</th><th scope="col">Proveedor</th><th scope="col">Estado</th><th scope="col">Latencia reciente</th><th scope="col">Peticiones</th><th scope="col"><span class="sr-only">Acciones</span></th></tr></thead>
         <tbody id="model-rows"><tr><td colspan="6" class="empty">Cargando modelos…</td></tr></tbody>

@@ -262,6 +262,75 @@ async function refresh() {
     fetching = false;
   }
 }
+const testLabels = { active: 'Activo', limited: 'Con límite', failed: 'Falló' };
+const testReasons = { timeout: 'Tiempo agotado', invalid_reply: 'Respuesta inesperada',
+  provider_rate_limit: 'Cuota de solicitudes', provider_error: 'Error del proveedor',
+  free_model_unavailable: 'Ruta gratuita no disponible', provider_unavailable: 'Proveedor no disponible' };
+let testTimer;
+let previousTest;
+
+function renderTest(run) {
+  previousTest = run;
+  const done = Boolean(run.finishedAt);
+  const counts = { active: 0, limited: 0, failed: 0 };
+  for (const result of run.results) counts[result.status]++;
+  const checked = run.results.length;
+  const percent = run.total ? Math.round(counts.active / run.total * 100) : 0;
+  byId('model-test').hidden = false;
+  byId('model-test').dataset.running = String(!done);
+  byId('test-title').textContent = done ? 'Disponibilidad en esta prueba' : 'Probando el catálogo';
+  byId('test-status').textContent = done
+    ? counts.active + ' de ' + run.total + ' modelos respondieron · ' + dates.format(run.finishedAt)
+    : checked + ' de ' + run.total + ' comprobados · enviando una pregunta corta a cada modelo';
+  byId('test-percent').textContent = done ? percent + '%' : '…';
+  byId('test-arc').setAttribute('stroke-dasharray', (done ? percent : checked / run.total * 100) + ' 100');
+  byId('test-progress').max = run.total;
+  byId('test-progress').value = checked;
+  byId('test-progress').hidden = done;
+  byId('test-counts').hidden = !done;
+  byId('test-details').hidden = !done;
+  byId('model-test-start').disabled = !done;
+  if (!done) return;
+  for (const [key, count] of Object.entries(counts)) byId('test-' + key).textContent = n.format(count);
+  byId('test-models').replaceChildren(...[...run.results].sort((a, b) => a.id.localeCompare(b.id)).map(result => {
+    const item = elt('li');
+    const detail = [testLabels[result.status], testReasons[result.reason], n.format(result.ms) + ' ms'].filter(Boolean).join(' · ');
+    item.append(elt('strong', label(result.id)), elt('span', detail));
+    return item;
+  }));
+}
+
+async function pollTest(start = false) {
+  clearTimeout(testTimer);
+  testTimer = undefined;
+  if (start) {
+    byId('model-test-start').disabled = true;
+    byId('model-test').hidden = false;
+    byId('model-test').dataset.running = 'true';
+    byId('test-status').textContent = 'Consultando el estado de la prueba…';
+  }
+  try {
+    const response = await fetch('/v1/dashboard/model-test', {
+      cache: 'no-store', signal: AbortSignal.timeout(20_000),
+      ...(start ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' } : {}),
+    });
+    if (!response.ok) throw new Error('test');
+    const { run } = await response.json();
+    if (run) renderTest(run);
+    if (run && !run.finishedAt) testTimer = setTimeout(pollTest, 1250);
+    if (start && run?.finishedAt) byId('test-status').textContent += ' · El panel comparte el resultado reciente durante 15 min.';
+  } catch {
+    if (start || previousTest) {
+      byId('test-status').textContent = 'No se pudo consultar la prueba. Volvé a usar el botón.';
+      byId('model-test').dataset.running = 'false';
+    }
+  } finally {
+    if (!testTimer) byId('model-test-start').disabled = false;
+  }
+}
+byId('model-test-start').addEventListener('click', () => void pollTest(true));
+void pollTest();
+
 byId('agentic').addEventListener('click', () => renderBenchmark('agentic'));
 byId('coding').addEventListener('click', () => renderBenchmark('coding'));
 byId('refresh').addEventListener('click', refresh);

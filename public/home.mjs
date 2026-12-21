@@ -11,11 +11,11 @@ const families = [
 const names = new Map(Object.entries({
   gpt6: 'GPT-6', 'openai/gpt-6-luna': 'GPT-6 Luna', 'openai/gpt-6.2-astra': 'GPT-6.2 Astra',
   'anthropic/claude-haiku-5.5': 'Claude Haiku 5.5', 'gemini/gemini-auto': 'Gemini',
-  'google/gemma-4-31b-it': 'Gemma 4 31B', 'qwen/qwen3': 'Qwen3',
+  'google/gemma-4-31b-it': 'Gemma 4 31B',
   'nvidia/nemotron3-omni-30b': 'Nemotron 3 Nano Omni', 'z-ai/glm-5.3-flash': 'GLM 5.3 Flash',
   'rerouter/rerouter-auto': 'Selección automática',
 }));
-const preferred = ['openai/gpt-6.2-astra','anthropic/claude-haiku-5.5','gemini/gemini-auto','qwen/qwen3','z-ai/glm-5.3-flash','openai/gpt-6-luna','google/gemma-4-31b-it','nvidia/nemotron3-omni-30b','gpt6'];
+const preferred = ['openai/gpt-6.2-astra','anthropic/claude-haiku-5.5','gemini/gemini-auto','z-ai/glm-5.3-flash','openai/gpt-6-luna','google/gemma-4-31b-it','nvidia/nemotron3-omni-30b','gpt6'];
 const label = id => names.get(id) ?? id.replace(/^(?:(?:free|freeai)\/)+/i, '').replace(/(?::free|-free)$/i, '');
 const playground = id => '/playground?model=' + encodeURIComponent(id);
 let catalogSignature;

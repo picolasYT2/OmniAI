@@ -421,9 +421,6 @@ async function loadCatalog() {
       else syncModel();
     }
     ui['catalog-status'].textContent = models.length === 1 ? '1 modelo en el catálogo' : models.length + ' modelos en el catálogo';
-    if (typeof data.qwen_web_error === 'string') {
-      ui['catalog-status'].textContent += ' · ' + data.qwen_web_error;
-    }
   } catch (error) {
     if (!models.length) {
       ui.model.replaceChildren(new Option('Sin modelos', ''));

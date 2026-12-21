@@ -1,6 +1,6 @@
 # Vértice API
 
-Pasarela de chat compatible con OpenAI para GPT, Gemini y Qwen. Código de Picolas. Requiere Node.js 22 o posterior.
+Pasarela de chat compatible con OpenAI para GPT, Gemini y otros modelos. Código de Picolas. Requiere Node.js 22 o posterior.
 
 ## Proveedores
 
@@ -8,10 +8,9 @@ Pasarela de chat compatible con OpenAI para GPT, Gemini y Qwen. Código de Picol
 | --- | --- | --- | --- |
 | `gpt6` | [ChatGPT Proxy](https://github.com/lordmacu/chatgpt-proxy) | `https://chatgpt-proxy-chi-five.vercel.app/v1` | Opcional (`GPT_API_KEY`) |
 | `gemini/` | [Gemini Web Proxy](https://github.com/Avasz/gemini-web-to-openai-proxy) | `http://127.0.0.1:8085/v1` | `GEMINI_API_KEY` |
-| `qwen/` | [Free.ai](https://free.ai/api/) | `https://api.free.ai/v1` | Opcional (`QWEN_API_KEY`) |
 | `nvidia/nemotron3-omni-30b` | OVHcloud AI Endpoints | `https://oai.endpoints.kepler.ai.cloud.ovh.net/v1` | Opcional (`OVH_AI_ENDPOINTS_ACCESS_TOKEN`) |
 
-El catálogo muestra `gpt6` cuando el proxy anuncia `gpt-6`. Gemini se conecta en modo invitado y el catálogo oculta los modelos que el proxy declara inaccesibles. Qwen se publica como `qwen/qwen3`. El endpoint identifica el modelo servido en el campo `model` de la respuesta. `/v1/providers` comprueba el catálogo y `npm run smoke` prueba el chat para cada modelo publicado.
+El catálogo muestra `gpt6` cuando el proxy anuncia `gpt-6`. Gemini se conecta en modo invitado y el catálogo oculta los modelos que el proxy declara inaccesibles. El endpoint identifica el modelo servido en el campo `model` de la respuesta. `/v1/providers` comprueba el catálogo y `npm run smoke` prueba el chat para cada modelo publicado.
 
 ## Inicio local
 
@@ -64,13 +63,6 @@ con una parte `image_url` reciben HTTP 400.
 de NoTrack. Configurala solo en un despliegue que cumpla sus condiciones de
 acceso. Sin la clave, NoTrack no figura en el catálogo.
  
-### Qwen Web
-
-El backend Python de `qwen-web/` usa `QWEN_AUTH_TOKEN` como secreto de Render.
-`QWEN_WEB_BRIDGE_KEY` autentica las peticiones entre ambos servicios. Vértice
-apunta a ese backend mediante `QWEN_WEB_BASE_URL`, terminado en `/v1`.
-El catálogo ofrece `qwen-web/qwen3-max` únicamente tras una prueba de texto.
-
 ### Rutas gratuitas de xKiro y Token Harbor
 
 Guardá `XKIRO_API_KEY` y `TOKENHARBOR_API_KEY` como secretos del backend.
@@ -87,3 +79,17 @@ Guardá `FREE_AI_API_KEY` como secreto de Render. Vértice comprueba los modelos
 de chat propios que el catálogo de Free.ai anuncia con precio cero. Se publican
 con el prefijo `freeai/` después de una respuesta de prueba en ambos modos.
 La generación consume la cuota gratuita de la cuenta.
+
+
+### Respaldo de credenciales y prueba del catálogo
+
+Cada proveedor gratuito admite una segunda clave en la variable de entorno
+con sufijo `_BACKUP`. Por ejemplo, junto a `TOKENHARBOR_API_KEY` se puede
+configurar `TOKENHARBOR_API_KEY_BACKUP`. El servidor prueba cada clave por
+separado y, si falla la ruta principal, intenta con las rutas verificadas del
+mismo modelo. `/v1/providers` muestra el estado de cada credencial sin su valor.
+
+En `/dashboard`, **Probar todos los modelos** envía una solicitud de texto a
+cada modelo del catálogo. La prueba es compartida entre visitantes y el
+resultado se vuelve a usar durante 15 minutos. Las solicitudes de diagnóstico
+no se suman a las métricas de tráfico de chat o Work.

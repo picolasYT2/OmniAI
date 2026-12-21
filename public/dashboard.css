@@ -199,3 +199,30 @@ button:active,.primary:active {transform:scale(.96)}
   .monitor-bar>div {margin-left:auto;gap:.35rem}
   .auto-refresh,.monitor-json {font-size:.67rem;padding:.27rem .5rem}
 }
+
+/* Model health test */
+.catalog-actions {display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:.55rem}
+.catalog-actions .primary {border:1px solid #d7d7d7;white-space:normal}
+.catalog-actions .primary:hover:not(:disabled) {background:#f1f1f1;color:#090909}
+.model-test {margin-bottom:1.25rem;padding:clamp(.8rem,2vw,1.4rem);border:1px solid #454545;border-radius:16px;background:linear-gradient(140deg,#3339,#171717b8);backdrop-filter:blur(20px);animation:arrive .42s both}
+.test-overview {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:clamp(.7rem,3vw,1.75rem)}
+.test-ring {position:relative;display:grid;place-items:center;width:clamp(72px,12vw,118px);aspect-ratio:1}
+.test-ring svg {position:absolute;inset:0;width:100%;fill:none;stroke:#4a4a4a;stroke-width:6;transform:rotate(-90deg)}
+#test-arc {stroke:#f5f5f5;stroke-linecap:round;transition:stroke-dasharray .62s cubic-bezier(.22,1,.36,1)}
+.test-ring strong {font-size:clamp(1rem,3vw,1.65rem);letter-spacing:-.055em;font-variant-numeric:tabular-nums}
+.model-test[data-running=true] .test-ring {animation:pulse 1.7s ease-in-out infinite}
+.test-copy h3 {margin:0 0 .22rem;font-size:1.05rem}
+.test-copy p {font-size:.8rem}
+#test-progress {display:block;width:100%;height:6px;margin:.7rem 0;appearance:none;border:0;border-radius:20px;overflow:hidden;background:#414141}
+#test-progress::-webkit-progress-bar {background:#414141}
+#test-progress::-webkit-progress-value {background:#e7e7e7;transition:width .35s}
+#test-progress::-moz-progress-bar {background:#e7e7e7}
+.test-counts {display:flex;gap:clamp(.6rem,3vw,1.6rem);margin:.35rem 0 0;flex-wrap:wrap}
+.test-counts dd {font-size:1.1rem;margin:.05rem 0 0}
+.test-details {border-top:1px solid var(--line);padding-top:.65rem;margin-top:.7rem;font-size:.8rem}
+.test-details summary {cursor:pointer;padding:.25rem 0}
+.test-details ul {list-style:none;margin:.4rem 0 0;padding:0;max-height:300px;overflow:auto}
+.test-details li {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.65rem;padding:.32rem 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.test-details li span {color:var(--muted);text-align:right}
+#model-test [hidden] {display:none}
+@media (max-width:760px) {.catalog-actions {width:100%;justify-content:flex-start}.catalog-actions .primary {width:100%}.test-details li {grid-template-columns:minmax(0,1fr) minmax(0,42%)}}

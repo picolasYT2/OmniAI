@@ -15,9 +15,3 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
-      - key: QWEN_BASE_URL
-        value: https://api.free.ai/v1
-      - key: QWEN_MODELS
-        value: qwen3-8b
-      - key: QWEN_ALIAS
-        value: qwen3

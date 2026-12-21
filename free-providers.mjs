@@ -17,8 +17,10 @@ const SOURCES = [
 ];
 const CATALOG_TTL = 60_000;
 
+export const isQwenModel = id => typeof id === 'string' && /(?:^|[\/_.:-])qwen/i.test(id);
+
 function isFree(source, entry) {
-  if (typeof entry?.id !== 'string' || !/^[a-zA-Z0-9_./:-]{1,180}$/.test(entry.id)) return false;
+  if (typeof entry?.id !== 'string' || !/^[a-zA-Z0-9_./:-]{1,180}$/.test(entry.id) || isQwenModel(entry.id)) return false;
   if (source === 'tokenharbor') return entry.id.endsWith(':free');
   if (source === 'freemodel') return entry.type === 'chat' && FREE_MODEL_PLAN.has(entry.id);
   if (source === 'finalrouter') return FINAL_FREE_PLAN.has(entry.id);
@@ -56,8 +58,9 @@ function isFree(source, entry) {
 
 export function createFreeProviders(env) {
   return SOURCES.flatMap(([id, base, variable]) => {
-    const key = env[variable]?.trim();
-    return key ? [{ id, url: new URL(base), key, testing: true, results: new Map() }] : [];
+    const keys = [env[variable]?.trim(), env[variable + '_BACKUP']?.trim()];
+    return keys.flatMap((key, index) => key && (index === 0 || key !== keys[0])
+      ? [{ id, url: new URL(base), key, slot: index === 0 ? 'primary' : 'backup', testing: true, results: new Map() }] : []);
   });
 }
 
@@ -199,6 +202,7 @@ export async function verifyFreeProvider(provider) {
         const model = models[next++];
         let servedModel;
         const matchesModel = value => {
+          if (isQwenModel(value)) return false;
           if (provider.id === 'rerouter' && model === 'rerouter-auto:free') {
             return typeof value === 'string' && /^[a-zA-Z0-9_./:-]{1,180}$/.test(value);
           }
@@ -219,12 +223,12 @@ export async function verifyFreeProvider(provider) {
         }
         const stream = plain === 'ok' ? await probe(provider, upstream, true, matchesModel) : 'not_tested';
         provider.results.set(model, { plain, stream, ...(servedModel ? { served_model: servedModel } : {}) });
-        console.log('[free-model]', provider.id, model, plain, stream);
+        console.log('[free-model]', provider.id, provider.slot, model, plain, stream);
       }
     }));
   } catch (error) {
     provider.error = /^http_\d{3}$|^invalid_catalog$/.test(error.message) ? error.message : 'catalog_unavailable';
-    console.log('[free-catalog]', provider.id, provider.error);
+    console.log('[free-catalog]', provider.id, provider.slot, provider.error);
   } finally {
     provider.testing = false;
   }
@@ -249,9 +253,12 @@ export function freeModelRoute(providers, id) {
   const preferred = direct[0];
   if (!preferred) return;
   const identity = modelIdentity(preferred.provider, preferred.catalogModel);
-  const alternatives = routes.filter(route => route !== preferred && route.provider !== preferred.provider &&
-    route.provider.id !== 'freeai' && preferred.provider.id !== 'freeai' &&
-    modelIdentity(route.provider, route.catalogModel) === identity);
+  const alternatives = routes.filter(route => route.provider !== preferred.provider &&
+    (route.provider.id === preferred.provider.id
+      ? route.catalogModel === preferred.catalogModel
+      : route.provider.id !== 'freeai' && preferred.provider.id !== 'freeai' &&
+        modelIdentity(route.provider, route.catalogModel) === identity));
+  alternatives.sort((a, b) => Number(b.provider.id === preferred.provider.id) - Number(a.provider.id === preferred.provider.id));
   return { ...preferred, fallbacks: alternatives };
 }
 

@@ -1,6 +1,6 @@
 import { dashboardSnapshot, observeStream, trackRequest } from './dashboard.mjs';
 import { createWorkService, WorkError } from './work/service.mjs';
-import { createFreeProviders, freeModelRoute, stillFree, verifiedFreeModels, verifyFreeProvider } from './free-providers.mjs';
+import { createFreeProviders, freeModelRoute, isQwenModel, stillFree, verifiedFreeModels, verifyFreeProvider } from './free-providers.mjs';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
@@ -9,17 +9,6 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const MAX_REQUEST_BYTES = 1024 * 1024;
 const CATALOG_TTL_MS = 30_000;
-const QWEN_WEB_ERRORS = new Map([
-  ['qwen_web_token_missing', 'Qwen Web requiere un token de sesión en Render.'],
-  ['qwen_web_token_expired', 'La sesión de Qwen Web venció.'],
-  ['qwen_web_rejected', 'Qwen Web rechazó la conexión del servidor.'],
-  ['qwen_web_bridge_auth', 'Vértice no pudo autenticarse con el backend de Qwen Web.'],
-  ['qwen_web_model_unavailable', 'El modelo de Qwen Web no está disponible.'],
-  ['qwen_web_empty_response', 'Qwen Web no devolvió texto.'],
-  ['qwen_web_timeout', 'Qwen Web superó el tiempo de espera.'],
-  ['qwen_web_upstream_error', 'Qwen Web no pudo completar la petición.'],
-  ['qwen_web_text_only', 'Qwen Web solo admite texto.'],
-]);
 const GPT_ALIAS = 'gpt6';
 const GPT_MODEL = 'gpt-6';
 const GPT_RETRY_DELAYS_MS = [500, 1500];
@@ -79,33 +68,29 @@ class ApiError extends Error {
 
 function readConfig(env) {
   const providers = new Map();
-  for (const id of ['gpt', 'gemini', 'qwen', 'nvidia', 'notrack', 'qwen-web', 'duck', 'glm', 'ovh']) {
+  for (const id of ['gpt', 'gemini', 'nvidia', 'notrack', 'duck', 'glm', 'ovh']) {
     const prefix = id.toUpperCase().replaceAll('-', '_');
-    const key = (id === 'nvidia' || id === 'ovh' ? env.OVH_AI_ENDPOINTS_ACCESS_TOKEN :
-      id === 'qwen-web' ? env.QWEN_WEB_BRIDGE_KEY : env[prefix + '_API_KEY'])?.trim();
+    const key = (id === 'nvidia' || id === 'ovh' ? env.OVH_AI_ENDPOINTS_ACCESS_TOKEN : env[prefix + '_API_KEY'])?.trim();
     const base = id === 'notrack' ? (key ? 'https://api.notrack.ai/v1' : '') :
       id === 'nvidia' || id === 'ovh' ? OVH_BASE :
         env[prefix + '_BASE_URL']?.trim();
     const filter = env[prefix + '_MODELS']?.split(',').map(value => value.trim()).filter(Boolean);
-    if (!base || (id === 'qwen-web' && !key)) {
+    if (!base) {
       providers.set(id, { id, enabled: false });
       continue;
     }
     const url = new URL(base.endsWith('/') ? base : base + '/');
-    if ((id === 'qwen-web' && url.protocol !== 'https:') || !['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
       throw new Error('URL inválida para ' + prefix + '_BASE_URL.');
     }
     providers.set(id, {
       id, enabled: true, url, key,
       allowedModels: id === 'gpt' ? new Set([GPT_MODEL]) :
         id === 'nvidia' ? new Set([NEMOTRON_MODEL]) :
-          id === 'qwen-web' ? new Set(['qwen3-max']) :
           id === 'notrack' ? new Set(['notrack-uncensored']) :
           // Duck y GLM solo exponen los IDs que pasaron las pruebas (DUCK_MODELS); sin lista no muestra ninguno.
           id === 'duck' || id === 'glm' || id === 'ovh' ? new Set(filter ?? []) :
           filter?.length ? new Set(filter) : null,
-      alias: id === 'qwen' && filter?.length === 1 && env.QWEN_ALIAS?.trim()
-        ? { id: env.QWEN_ALIAS.trim(), upstreamId: filter[0] } : null,
     });
   }
 
@@ -186,11 +171,6 @@ async function callProvider(provider, path, signal, body, catalogModel = body?.m
   const response = gptChat ? await fetchGptCompletion(url, options) : await fetch(url, options);
   if (response.ok) return response;
 
-  if (provider.id === 'qwen-web') {
-    const payload = await response.json().catch(() => null);
-    const code = QWEN_WEB_ERRORS.has(payload?.error?.code) ? payload.error.code : 'qwen_web_upstream_error';
-    throw new ApiError(response.status === 400 ? 400 : 503, code, QWEN_WEB_ERRORS.get(code));
-  }
   await response.body?.cancel().catch(() => {});
   const status = response.status;
   const retryAfter = response.headers.get('retry-after');
@@ -242,17 +222,17 @@ async function loadCatalog(provider, timeout) {
 }
 
 async function fetchCatalog(provider, timeout) {
-  const signal = AbortSignal.timeout(provider.id === 'qwen-web' ? 42_000 : timeout);
+  const signal = AbortSignal.timeout(timeout);
   try {
     const ids = await fetchModelIds(provider, signal);
     const models = [...ids].map(id => ({
-      id: provider.id === 'gpt' ? GPT_ALIAS : provider.id + '/' + (provider.alias?.id ?? id),
+      id: provider.id === 'gpt' ? GPT_ALIAS : provider.id + '/' + id,
       object: 'model',
       created: 0,
       owned_by: provider.id === 'gpt' ? 'openai' : provider.id,
     }));
     const catalog = { state: models.length ? 'ok' : 'empty', models, expiresAt: Date.now() + CATALOG_TTL_MS };
-    if (provider.id !== 'qwen-web') provider.catalog = catalog;
+    provider.catalog = catalog;
     return catalog;
   } catch (error) {
     return { state: 'unavailable', models: [], error: error.name === 'TimeoutError' ? 'provider_timeout' : error.code ?? 'provider_error' };
@@ -265,7 +245,7 @@ async function fetchModelIds(provider, signal) {
   if (!Array.isArray(result?.data)) throw new Error('Respuesta de catálogo inválida.');
   const ids = new Set();
   for (const entry of result.data) {
-    if (typeof entry?.id !== 'string' || !entry.id) continue;
+    if (typeof entry?.id !== 'string' || !entry.id || isQwenModel(entry.id)) continue;
     if (provider.allowedModels && !provider.allowedModels.has(entry.id)) continue;
     if (provider.id === 'gemini' && entry.gemini?.is_available === false) continue;
     ids.add(entry.id);
@@ -274,6 +254,7 @@ async function fetchModelIds(provider, signal) {
 }
 
 function resolveModel(config, modelId) {
+  if (isQwenModel(modelId)) throw new ApiError(404, 'model_not_found', 'Ese modelo no está habilitado.');
   const freeRoute = freeModelRoute(freeProviders, modelId);
   if (freeRoute) return freeRoute;
   const separator = modelId.indexOf('/');
@@ -287,7 +268,7 @@ function resolveModel(config, modelId) {
   if (!provider.enabled) {
     throw new ApiError(503, 'provider_disabled', 'El proveedor ' + provider.id + ' todavía no está configurado.');
   }
-  const model = provider.alias?.id === requestedModel ? provider.alias.upstreamId : requestedModel;
+  const model = requestedModel;
   if (provider.allowedModels && !provider.allowedModels.has(model)) {
     throw new ApiError(404, 'model_not_found', 'Ese modelo no está habilitado.');
   }
@@ -551,6 +532,40 @@ function dashboardCatalog() {
   return { models, verifiedIds, offlineIds, degraded: regular.some(entry => entry.state === 'unavailable') };
 }
 
+const MODEL_TEST_COOLDOWN = 15 * 60_000;
+let modelTest = null;
+
+async function checkDashboardModels(models, run) {
+  let next = 0;
+  const message = { role: 'user', content: 'Reply with only the word PONG.' };
+  await Promise.all(Array.from({ length: Math.min(3, models.length) }, async () => {
+    while (next < models.length) {
+      const { id } = models[next++];
+      const started = Date.now();
+      let status;
+      let reason;
+      try {
+        const route = resolveModel(config, id);
+        const limit = route.provider.id === 'unorouter' || route.provider.id === 'freemodel'
+          ? { max_completion_tokens: 512 } : { max_tokens: 256 };
+        const response = await callChatRoute(route, AbortSignal.timeout(32_000), {
+          model: id, messages: [message], stream: false, ...limit,
+        });
+        const data = await response.json();
+        const reply = data.choices?.[0]?.message?.content;
+        status = typeof reply === 'string' && /\bPONG\b/i.test(reply) ? 'active' : 'failed';
+        if (status === 'failed') reason = 'invalid_reply';
+      } catch (error) {
+        const timeout = error.name === 'TimeoutError' || error.name === 'AbortError';
+        reason = timeout ? 'timeout' : error instanceof ApiError ? error.code : 'provider_error';
+        status = reason === 'provider_rate_limit' ? 'limited' : 'failed';
+      }
+      run.results.push({ id, status, ms: Date.now() - started, ...(reason ? { reason } : {}) });
+    }
+  }));
+  run.finishedAt = Date.now();
+}
+
 function discoveredOpenCode(models) {
   const example = JSON.parse(openCodeConfig);
   const staticModels = example.provider.vertice.models;
@@ -594,6 +609,28 @@ const server = createServer(async (req, res) => {
       res.end();
       return;
     }
+    if (path === '/v1/dashboard/model-test' && req.method === 'GET') {
+      sendJson(res, 200, { run: modelTest });
+      return;
+    }
+    if (path === '/v1/dashboard/model-test' && req.method === 'POST') {
+      if (!['same-origin', 'none', undefined].includes(req.headers['sec-fetch-site'])) {
+        throw new ApiError(403, 'invalid_origin', 'Abrí la prueba desde el panel de Vértice.');
+      }
+      await readRequest(req);
+      dashboardCatalog();
+      if (dashboardPending) await dashboardPending;
+      const recent = modelTest && (!modelTest.finishedAt || Date.now() - modelTest.finishedAt < MODEL_TEST_COOLDOWN);
+      if (!recent) {
+        const models = dashboardCatalog().models;
+        if (!models.length) throw new ApiError(503, 'catalog_unavailable', 'El catálogo todavía se está cargando.');
+        const run = { total: models.length, startedAt: Date.now(), finishedAt: null, results: [] };
+        modelTest = run;
+        void checkDashboardModels(models, run);
+      }
+      sendJson(res, modelTest.finishedAt ? 200 : 202, { run: modelTest });
+      return;
+    }
     if (req.method === 'GET' && (path === '/v1/dashboard' || path === '/dashboard/opencode.json')) {
       let catalog = dashboardCatalog();
       if (!catalog.models.length && dashboardPending) {
@@ -621,25 +658,29 @@ const server = createServer(async (req, res) => {
         sendJson(res, 200, { providers: providers.map((provider, index) => ({
           id: provider.id, status: catalogs[index].state, model_count: catalogs[index].models.length,
           ...(catalogs[index].error ? { error: catalogs[index].error } : {}),
-        })).concat(freeProviders.map(provider => ({
-          id: provider.id,
-          status: provider.testing ? 'checking' : provider.error ? 'unavailable' :
-            verifiedFreeModels(provider).length ? 'ok' : 'empty',
-          model_count: verifiedFreeModels(provider).length,
-          ...(provider.error ? { error: provider.error } : {}),
-          checks: Array.from(provider.results.entries(), ([id, result]) => ({ id, ...result })),
-        }))) });
+        })).concat([...Map.groupBy(freeProviders, provider => provider.id)].map(([id, slots]) => {
+          const models = new Set(slots.flatMap(verifiedFreeModels).map(model => model.id));
+          const primary = slots[0];
+          const error = slots.every(provider => provider.error) ? primary.error : undefined;
+          return {
+            id, model_count: models.size, status: slots.some(provider => provider.testing) ? 'checking' :
+              models.size ? 'ok' : error ? 'unavailable' : 'empty',
+            ...(error ? { error } : {}),
+            checks: Array.from(primary.results, ([id, result]) => ({ id, ...result })),
+            credentials: slots.map(provider => ({
+              slot: provider.slot, testing: provider.testing, model_count: verifiedFreeModels(provider).length,
+              ...(provider.error ? { error: provider.error } : {}),
+            })),
+          };
+        })) });
         return;
       }
       if (!freeModels.length && catalogs.every(catalog => catalog.state === 'disabled' || catalog.state === 'unavailable')) {
         throw new ApiError(503, 'catalog_unavailable', 'Ningún catálogo está disponible. Revisá /v1/providers.');
       }
-      const qwenWebCatalog = catalogs[providers.findIndex(provider => provider.id === 'qwen-web')];
-      const qwenWebError = qwenWebCatalog?.error;
       sendJson(res, 200, {
         object: 'list',
         data: [...new Map([...catalogs.flatMap(catalog => catalog.models), ...freeModels].map(model => [model.id, model])).values()],
-        ...(qwenWebError ? { qwen_web_error: QWEN_WEB_ERRORS.get(qwenWebError) ?? QWEN_WEB_ERRORS.get('qwen_web_upstream_error') } : {}),
       });
       return;
     }
@@ -681,9 +722,7 @@ server.listen(config.port, config.host, () => {
   console.log('Vértice API · http://' + config.host + ':' + config.port);
   for (const provider of freeProviders) {
     void verifyFreeProvider(provider);
-    if (['pirouter', 'rerouter', 'experiential', 'freemodel', 'finalrouter', 'unorouter'].includes(provider.id)) {
-      setInterval(() => { if (!provider.testing) void verifyFreeProvider(provider); }, 15 * 60_000).unref();
-    }
+    setInterval(() => { if (!provider.testing) void verifyFreeProvider(provider); }, 15 * 60_000).unref();
   }
 });
 process.once('SIGTERM', () => { work.stop(); server.close(); });
