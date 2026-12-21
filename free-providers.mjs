@@ -224,7 +224,7 @@ export async function verifyFreeProvider(provider) {
         if (plain !== 'ok') {
           plain = await probe(provider, upstream, false, matchesModel);
           provider.results.set(model, { plain, stream: 'not_tested' });
-          if (plain === 'ok' && ['unorouter', 'literouter', 'groq', 'sambanova'].includes(provider.id)) {
+          if (plain === 'ok' && ['unorouter', 'literouter'].includes(provider.id)) {
             await delay(provider.id === 'literouter' ? 8_000 : 63_000, undefined, { ref: false });
           }
         }
