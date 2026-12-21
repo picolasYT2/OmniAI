@@ -1,4 +1,5 @@
 import { createWorkService, WorkError } from './work/service.mjs';
+import { createFreeProviders, stillFree, verifiedFreeModels, verifyFreeProvider } from './free-providers.mjs';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
@@ -138,6 +139,18 @@ async function readRequest(req) {
 }
 
 async function callProvider(provider, path, signal, body) {
+  if (body && freeProviders.includes(provider)) {
+    if (!await stillFree(provider, body.model)) {
+      throw new ApiError(503, 'free_model_unavailable', 'El modelo no está disponible en el catálogo gratuito.');
+    }
+    // Forward common chat options without provider/model overrides or paid add-ons.
+    const fields = [
+      'model', 'messages', 'stream', 'max_tokens', 'max_completion_tokens',
+      'temperature', 'top_p', 'stop', 'seed', 'presence_penalty', 'frequency_penalty',
+      'tools', 'tool_choice', 'parallel_tool_calls', 'response_format', 'reasoning_effort',
+    ];
+    body = Object.fromEntries(fields.filter(field => Object.hasOwn(body, field)).map(field => [field, body[field]]));
+  }
   const headers = { accept: body?.stream ? 'text/event-stream' : 'application/json' };
   if (provider.key) headers.authorization = 'Bearer ' + provider.key;
   if (body) headers['content-type'] = 'application/json';
@@ -241,6 +254,9 @@ async function fetchModelIds(provider, signal) {
 }
 
 function resolveModel(config, modelId) {
+  const freeProvider = freeProviders.find(provider => provider.catalog?.models.has(modelId) &&
+    provider.results.get(modelId)?.plain === 'ok' && provider.results.get(modelId)?.stream === 'ok');
+  if (freeProvider) return { provider: freeProvider, model: modelId };
   const separator = modelId.indexOf('/');
   const isGpt = modelId === GPT_ALIAS;
   const providerId = isGpt ? 'gpt' : modelId.slice(0, separator);
@@ -323,6 +339,7 @@ async function chat(req, res, config) {
 }
 
 const config = readConfig(process.env);
+const freeProviders = createFreeProviders(process.env);
 const selftest = { running: false, results: [] };
 
 async function runSelftest(config, providerId) {
@@ -423,21 +440,29 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && (path === '/v1/models' || path === '/v1/providers')) {
       const providers = [...config.providers.values()];
       const catalogs = await Promise.all(providers.map(provider => loadCatalog(provider, config.catalogTimeout)));
+      const freeModels = freeProviders.flatMap(verifiedFreeModels);
       if (path === '/v1/providers') {
         sendJson(res, 200, { providers: providers.map((provider, index) => ({
           id: provider.id, status: catalogs[index].state, model_count: catalogs[index].models.length,
           ...(catalogs[index].error ? { error: catalogs[index].error } : {}),
-        })) });
+        })).concat(freeProviders.map(provider => ({
+          id: provider.id,
+          status: provider.testing ? 'checking' : provider.error ? 'unavailable' :
+            verifiedFreeModels(provider).length ? 'ok' : 'empty',
+          model_count: verifiedFreeModels(provider).length,
+          ...(provider.error ? { error: provider.error } : {}),
+          checks: Array.from(provider.results.entries(), ([id, result]) => ({ id, ...result })),
+        }))) });
         return;
       }
-      if (catalogs.every(catalog => catalog.state === 'disabled' || catalog.state === 'unavailable')) {
+      if (!freeModels.length && catalogs.every(catalog => catalog.state === 'disabled' || catalog.state === 'unavailable')) {
         throw new ApiError(503, 'catalog_unavailable', 'Ningún catálogo está disponible. Revisá /v1/providers.');
       }
       const qwenWebCatalog = catalogs[providers.findIndex(provider => provider.id === 'qwen-web')];
       const qwenWebError = qwenWebCatalog?.error;
       sendJson(res, 200, {
         object: 'list',
-        data: catalogs.flatMap(catalog => catalog.models),
+        data: [...new Map([...catalogs.flatMap(catalog => catalog.models), ...freeModels].map(model => [model.id, model])).values()],
         ...(qwenWebError ? { qwen_web_error: QWEN_WEB_ERRORS.get(qwenWebError) ?? QWEN_WEB_ERRORS.get('qwen_web_upstream_error') } : {}),
       });
       return;
@@ -478,5 +503,6 @@ const server = createServer(async (req, res) => {
 });
 server.listen(config.port, config.host, () => {
   console.log('Vértice API · http://' + config.host + ':' + config.port);
+  for (const provider of freeProviders) void verifyFreeProvider(provider);
 });
 process.once('SIGTERM', () => { work.stop(); server.close(); });

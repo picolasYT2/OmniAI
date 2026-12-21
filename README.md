@@ -70,3 +70,13 @@ El backend Python de `qwen-web/` usa `QWEN_AUTH_TOKEN` como secreto de Render.
 `QWEN_WEB_BRIDGE_KEY` autentica las peticiones entre ambos servicios. Vértice
 apunta a ese backend mediante `QWEN_WEB_BASE_URL`, terminado en `/v1`.
 El catálogo ofrece `qwen-web/qwen3-max` únicamente tras una prueba de texto.
+
+### Rutas gratuitas de xKiro y Token Harbor
+
+Guardá `XKIRO_API_KEY` y `TOKENHARBOR_API_KEY` como secretos del backend.
+Vértice usa el catálogo de chat de cada proveedor y conserva el ID original.
+xKiro requiere el nivel gratuito y precios de texto en cero. Token Harbor
+requiere el sufijo `:free`. Al iniciar, el backend prueba ambas modalidades
+de respuesta y publica únicamente los modelos que devuelven texto en las dos.
+`/v1/providers` informa el resultado de las pruebas. El uso está sujeto a las
+cuotas gratuitas de cada cuenta.
