@@ -2,7 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const FREE_MODEL_PLAN = new Set(['claude-haiku-5.5', 'gpt-6.2-astra', 'gpt-6-luna', 'grok-4.7', 'glm-5.3-flash', 'deepseek-v4.1-flash-1017']);
 const FINAL_FREE_PLAN = new Set(['openai/gpt-6-luna', 'deepseek/deepseek-v4-flash']);
-const NEW_SOURCES = ['freemodel', 'finalrouter', 'unorouter'];
+const NEW_SOURCES = ['freemodel', 'finalrouter', 'unorouter', 'literouter'];
 
 const SOURCES = [
   ['xkiro', 'https://api.xkiro.com/v1/', 'XKIRO_API_KEY'],
@@ -13,6 +13,7 @@ const SOURCES = [
   ['experiential', 'https://api.experientiallabs.ai/v1/', 'EXPLABS_API_KEY'],
   ['freemodel', 'https://freemodel.in/v1/', 'FREEMODEL_API_KEY'],
   ['finalrouter', 'https://finalrouter.com/api/v1/', 'FINALROUTER_API_KEY'],
+  ['literouter', 'https://api.literouter.com/v1/', 'LITEROUTER_API_KEY'],
   ['unorouter', 'https://api.unorouter.com/v1/', 'UNOROUTER_API_KEY'],
 ];
 const CATALOG_TTL = 60_000;
@@ -21,6 +22,7 @@ export const isQwenModel = id => typeof id === 'string' && /(?:^|[\/_.:-])qwen/i
 
 function isFree(source, entry) {
   if (typeof entry?.id !== 'string' || !/^[a-zA-Z0-9_./:-]{1,180}$/.test(entry.id) || isQwenModel(entry.id)) return false;
+  if (source === 'literouter') return entry.id.endsWith(':free') && entry.free === true && entry.type === 'chat';
   if (source === 'tokenharbor') return entry.id.endsWith(':free');
   if (source === 'freemodel') return entry.type === 'chat' && FREE_MODEL_PLAN.has(entry.id);
   if (source === 'finalrouter') return FINAL_FREE_PLAN.has(entry.id);
@@ -58,9 +60,9 @@ function isFree(source, entry) {
 
 export function createFreeProviders(env) {
   return SOURCES.flatMap(([id, base, variable]) => {
-    const keys = [env[variable]?.trim(), env[variable + '_BACKUP']?.trim()];
-    return keys.flatMap((key, index) => key && (index === 0 || key !== keys[0])
-      ? [{ id, url: new URL(base), key, slot: index === 0 ? 'primary' : 'backup', testing: true, results: new Map() }] : []);
+    const keys = [env[variable]?.trim(), env[variable + '_BACKUP']?.trim(), env[variable + '_BACKUP_2']?.trim()];
+    return keys.flatMap((key, index) => key && !keys.slice(0, index).includes(key)
+      ? [{ id, url: new URL(base), key, slot: index === 0 ? 'primary' : index === 1 ? 'backup' : 'backup_2', testing: true, results: new Map() }] : []);
   });
 }
 
@@ -197,7 +199,7 @@ export async function verifyFreeProvider(provider) {
       models.sort((a, b) => Number(priority.includes(b)) - Number(priority.includes(a)));
     }
     let next = 0;
-    await Promise.all(Array.from({ length: Math.min(provider.id === 'rerouter' ? 1 : 2, models.length) }, async () => {
+    await Promise.all(Array.from({ length: Math.min(['rerouter', 'literouter'].includes(provider.id) ? 1 : 2, models.length) }, async () => {
       while (next < models.length) {
         const model = models[next++];
         let servedModel;
@@ -217,13 +219,14 @@ export async function verifyFreeProvider(provider) {
         if (plain !== 'ok') {
           plain = await probe(provider, upstream, false, matchesModel);
           provider.results.set(model, { plain, stream: 'not_tested' });
-          if (plain === 'ok' && provider.id === 'unorouter') {
-            await delay(63_000, undefined, { ref: false });
+          if (plain === 'ok' && ['unorouter', 'literouter'].includes(provider.id)) {
+            await delay(provider.id === 'literouter' ? 8_000 : 63_000, undefined, { ref: false });
           }
         }
         const stream = plain === 'ok' ? await probe(provider, upstream, true, matchesModel) : 'not_tested';
         provider.results.set(model, { plain, stream, ...(servedModel ? { served_model: servedModel } : {}) });
         console.log('[free-model]', provider.id, provider.slot, model, plain, stream);
+        if (provider.id === 'literouter') await delay(8_000, undefined, { ref: false });
       }
     }));
   } catch (error) {
