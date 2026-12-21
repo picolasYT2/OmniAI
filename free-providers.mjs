@@ -138,12 +138,17 @@ async function probe(provider, model, stream, matchesModel) {
       headers: { authorization: 'Bearer ' + provider.key, 'content-type': 'application/json',
         accept: stream ? 'text/event-stream' : 'application/json' },
       body: JSON.stringify({
-        model, stream, ...(NEW_SOURCES.includes(provider.id) ? { max_completion_tokens: 512 } : { max_tokens: 256 }),
+        model, stream, ...(['freemodel', 'unorouter'].includes(provider.id) ? { max_completion_tokens: 512 } : { max_tokens: 256 }),
         messages: [{ role: 'user', content: 'Reply with only the word PONG.' }],
       }),
     });
     if (!response.ok) {
-      await response.body?.cancel();
+      if (provider.id === 'unorouter' && response.status === 403) {
+        const details = await response.json().catch(() => null);
+        if (details?.error?.code === 'consent_required') return 'consent_required';
+      } else {
+        await response.body?.cancel();
+      }
       return 'http_' + response.status;
     }
     if (!stream) {
@@ -189,7 +194,7 @@ export async function verifyFreeProvider(provider) {
       models.sort((a, b) => Number(priority.includes(b)) - Number(priority.includes(a)));
     }
     let next = 0;
-    await Promise.all(Array.from({ length: Math.min(provider.id === 'rerouter' ? 1 : provider.id === 'unorouter' ? 5 : 2, models.length) }, async () => {
+    await Promise.all(Array.from({ length: Math.min(provider.id === 'rerouter' ? 1 : 2, models.length) }, async () => {
       while (next < models.length) {
         const model = models[next++];
         let servedModel;

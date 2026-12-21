@@ -163,6 +163,12 @@ async function callProvider(provider, path, signal, body, catalogModel = body?.m
       'tools', 'tool_choice', 'parallel_tool_calls', 'response_format', 'reasoning_effort',
     ];
     body = Object.fromEntries(fields.filter(field => Object.hasOwn(body, field)).map(field => [field, body[field]]));
+    if (provider.id === 'finalrouter') {
+      if (body.max_tokens == null && body.max_completion_tokens != null) body.max_tokens = body.max_completion_tokens;
+      delete body.max_completion_tokens;
+      delete body.reasoning_effort;
+      delete body.parallel_tool_calls;
+    }
   }
   const headers = { accept: body?.stream ? 'text/event-stream' : 'application/json' };
   if (provider.key) headers.authorization = 'Bearer ' + provider.key;
@@ -300,7 +306,7 @@ function hasCompletion(result) {
   });
 }
 
-async function prepareStream(response) {
+async function prepareStream(response, expectedModel) {
   if (!response.body || !/^text\/event-stream(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')) {
     await response.body?.cancel();
     throw new ApiError(502, 'invalid_provider_response', 'El proveedor no devolvió una secuencia SSE.');
@@ -312,6 +318,7 @@ async function prepareStream(response) {
   const buffered = [];
   let bytes = 0;
   let pending = '';
+  let identified = !expectedModel;
   try {
     while (bytes < 256_000) {
       const { value, done } = await reader.read();
@@ -327,7 +334,11 @@ async function prepareStream(response) {
         if (payload === '[DONE]') throw new Error('empty_stream');
         const event = JSON.parse(payload);
         if (event.error) throw new Error('provider_stream_error');
-        if (hasCompletion(event)) {
+        if (expectedModel && event.model) {
+          if (event.model !== expectedModel) throw new Error('unexpected_model');
+          identified = true;
+        }
+        if (identified && hasCompletion(event)) {
           return new Response(Readable.toWeb(Readable.from((async function* () {
             try {
               yield* buffered;
@@ -365,8 +376,12 @@ async function callChatRoute(route, signal, body) {
     try {
       const response = await callProvider(candidate.provider, 'chat/completions',
         AbortSignal.any([signal, attempt.signal]), request(candidate), candidate.catalogModel);
-      if (body.stream) return await prepareStream(response);
+      const expectedModel = candidate.provider.id === 'finalrouter' ? candidate.model : undefined;
+      if (body.stream) return await prepareStream(response, expectedModel);
       const result = await response.json();
+      if (expectedModel && result.model !== expectedModel) {
+        throw new ApiError(502, 'unexpected_model', 'El proveedor eligió otro modelo.');
+      }
       if (!hasCompletion(result)) throw new ApiError(502, 'empty_provider_response', 'El proveedor devolvió una respuesta vacía.');
       return Response.json({ ...result, model: body.model });
     } catch (error) {
