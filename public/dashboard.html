@@ -107,8 +107,18 @@
         <p id="map-note" class="muted">Esperando datos de conexiones.</p>
         <ul id="countries" class="countries" aria-label="Peticiones por país"></ul>
       </section>
-      <section class="panel leaders" aria-labelledby="top-title"><div class="panel-head"><div><h2 id="top-title">Modelos más usados</h2><p>Peticiones en las últimas 24 h.</p></div></div><ol id="top-models"><li class="empty">Esperando métricas.</li></ol></section>
+      <section class="panel leaders"  aria-labelledby="top-title"><div class="panel-head"><div><h2 id="top-title">Modelos más usados</h2><p>Peticiones en las últimas 24 h.</p></div></div><ol id="top-models"><li class="empty">Esperando métricas.</li></ol></section>
     </div>
+
+    <section class="panel admin-panel" aria-labelledby="admin-heading">
+      <div class="panel-head"><div><h2 id="admin-heading">Estado de proveedores</h2><p>Diagnóstico de conexiones.</p></div><button type="button" id="admin-lock" hidden>Cerrar sesión</button></div>
+      <div id="admin-locked" class="admin-locked">
+        <div class="admin-blur" aria-hidden="true"><span></span><span></span><span></span></div>
+        <div class="admin-overlay"><strong>Solo admin</strong><button type="button" id="admin-open">Ingresar</button></div>
+      </div>
+      <form id="admin-form" hidden><label for="admin-password">Contraseña de administrador</label><div><input id="admin-password" type="password" autocomplete="current-password" required><button type="submit">Ingresar</button><button type="button" id="admin-cancel">Cancelar</button></div><p id="admin-error" role="alert"></p></form>
+      <div id="admin-content" hidden><p id="admin-status" role="status"></p><ul id="admin-providers" class="admin-providers"></ul></div>
+    </section>
 
     <section id="modelos" class="panel catalog" aria-labelledby="catalog-title">
       <div class="panel-head">

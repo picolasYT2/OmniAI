@@ -363,3 +363,55 @@ fetch('/dashboard-map.json').then(response => {
 }).catch(() => { byId('map-note').textContent = 'El mapa no se pudo cargar.'; });
 
 revealSections('.traffic, .catalog, .bottom');
+
+const adminLocked = byId('admin-locked');
+const adminForm = byId('admin-form');
+const adminContent = byId('admin-content');
+
+async function loadProviders() {
+  const response = await fetch('/v1/providers', { cache: 'no-store', credentials: 'same-origin' });
+  if (response.status === 401) return false;
+  if (!response.ok) throw new Error('No se pudo consultar el estado.');
+  const { providers } = await response.json();
+  adminLocked.hidden = true;
+  adminForm.hidden = true;
+  adminContent.hidden = false;
+  byId('admin-lock').hidden = false;
+  const failed = providers.filter(p => ['unavailable', 'empty'].includes(p.status) || p.credentials?.some(c => c.error || (!c.testing && !c.model_count)));
+  byId('admin-status').textContent = failed.length ? failed.length + ' proveedores necesitan revisión.' : 'No se detectaron proveedores con errores.';
+  byId('admin-providers').replaceChildren(...failed.map(p => {
+    const row = elt('li');
+    const description = p.credentials?.map(c => {
+      const slot = c.slot === 'primary' ? 'Principal' : c.slot === 'backup' ? 'Respaldo' : 'Respaldo 2';
+      return slot + ' · ' + (c.error || (c.testing ? 'comprobando' : c.model_count ? c.model_count + ' modelos' : 'sin modelos verificados'));
+    }).join(' / ') ?? (p.error || p.status);
+    row.append(elt('strong', p.id), elt('span', description));
+    return row;
+  }));
+  return true;
+}
+byId('admin-open').addEventListener('click', () => {
+  adminLocked.hidden = true;
+  adminForm.hidden = false;
+  byId('admin-password').focus();
+});
+byId('admin-cancel').addEventListener('click', () => {
+  adminForm.reset(); adminForm.hidden = true; adminLocked.hidden = false; byId('admin-error').textContent = '';
+});
+adminForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  byId('admin-error').textContent = '';
+  try {
+    const response = await fetch('/v1/admin/login', { method:'POST', credentials:'same-origin',
+      headers:{'content-type':'application/json'}, body:JSON.stringify({password:byId('admin-password').value}) });
+    adminForm.reset();
+    if (!response.ok) throw new Error(response.status === 429 ? 'Demasiados intentos. Probá más tarde.' : 'Contraseña incorrecta.');
+    await loadProviders();
+  } catch (error) { byId('admin-error').textContent = error.message || 'No se pudo ingresar.'; }
+});
+byId('admin-lock').addEventListener('click', async () => {
+  await fetch('/v1/admin/logout', {method:'POST', credentials:'same-origin'}).catch(() => {});
+  byId('admin-providers').replaceChildren();
+  adminContent.hidden = true; byId('admin-lock').hidden = true; adminLocked.hidden = false;
+});
+void loadProviders().catch(() => {});

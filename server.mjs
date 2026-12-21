@@ -3,6 +3,7 @@ import { createWorkService, WorkError } from './work/service.mjs';
 import { createFreeProviders, freeModelRoute, isQwenModel, stillFree, verifiedFreeModels, verifyFreeProvider } from './free-providers.mjs';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -433,6 +434,7 @@ async function chat(req, res, config) {
       if (!timeout.aborted && (!res.headersSent || error.code === 'ERR_STREAM_PREMATURE_CLOSE')) outcome = 'cancelled';
       return;
     }
+    console.warn('[chat-failure]', provider.id, error instanceof ApiError ? error.code : timeout.aborted ? 'provider_timeout' : 'provider_error');
     if (timeout.aborted) throw new ApiError(504, 'provider_timeout', provider.id + ' superó el tiempo de espera.');
     if (error instanceof ApiError) throw error;
     throw new ApiError(502, 'provider_error', 'Falló la conexión o la respuesta de ' + provider.id + '.');
@@ -577,10 +579,43 @@ function discoveredOpenCode(models) {
   return example;
 }
 
+const adminSessions = new Map();
+const adminAttempts = new Map();
+const ADMIN_SESSION_MS = 8 * 60 * 60_000;
+
+function adminAuthenticated(req) {
+  const token = (req.headers.cookie ?? '').split(';').map(part => part.trim()).find(part => part.startsWith('vertice_admin='))?.slice(14);
+  if (!token) return false;
+  const expires = adminSessions.get(token);
+  if (!expires || expires <= Date.now()) { adminSessions.delete(token); return false; }
+  return true;
+}
+
+function adminLogin(req, res, password) {
+  const ip = req.socket.remoteAddress ?? 'unknown';
+  const now = Date.now();
+  for (const [key, attempt] of adminAttempts) if (attempt.until <= now) adminAttempts.delete(key);
+  for (const [key, expires] of adminSessions) if (expires <= now) adminSessions.delete(key);
+  const attempt = adminAttempts.get(ip);
+  if (attempt?.count >= 8) throw new ApiError(429, 'admin_locked', 'Demasiados intentos. Probá de nuevo más tarde.');
+  const expected = process.env.ADMIN_PASSWORD;
+  const hash = value => createHash('sha256').update(value).digest();
+  if (!expected || typeof password !== 'string' || !timingSafeEqual(hash(password), hash(expected))) {
+    adminAttempts.set(ip, { count: (attempt?.count ?? 0) + 1, until: attempt?.until ?? now + 15 * 60_000 });
+    throw new ApiError(401, 'admin_invalid', 'Contraseña incorrecta.');
+  }
+  adminAttempts.delete(ip);
+  const token = randomBytes(32).toString('hex');
+  adminSessions.set(token, now + ADMIN_SESSION_MS);
+  const secure = process.env.RENDER === 'true' ? '; Secure' : '';
+  sendJson(res, 200, { ok: true }, { 'set-cookie': 'vertice_admin=' + token + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800' + secure });
+}
+
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
     const path = url.pathname;
+    res.setHeader('x-vertice-service', 'api');
     if (path === '/v1/work' || path.startsWith('/v1/work/')) {
       await work.route(req, res, url, readRequest, sendJson);
       return;
@@ -608,6 +643,22 @@ const server = createServer(async (req, res) => {
       });
       res.end();
       return;
+    }
+    if (path === '/v1/admin/login' && req.method === 'POST') {
+      if (!['same-origin', 'none', undefined].includes(req.headers['sec-fetch-site'])) throw new ApiError(403, 'invalid_origin', 'Origen no permitido.');
+      const body = await readRequest(req);
+      adminLogin(req, res, body?.password);
+      return;
+    }
+    if (path === '/v1/admin/logout' && req.method === 'POST') {
+      if (!['same-origin', 'none', undefined].includes(req.headers['sec-fetch-site'])) throw new ApiError(403, 'invalid_origin', 'Origen no permitido.');
+      const token = (req.headers.cookie ?? '').split(';').map(part => part.trim()).find(part => part.startsWith('vertice_admin='))?.slice(14);
+      if (token) adminSessions.delete(token);
+      sendJson(res, 200, { ok: true }, { 'set-cookie': 'vertice_admin=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0' });
+      return;
+    }
+    if (path === '/v1/providers' && !adminAuthenticated(req)) {
+      throw new ApiError(401, 'admin_required', 'Ingresá como administrador.');
     }
     if (path === '/v1/dashboard/model-test' && req.method === 'GET') {
       sendJson(res, 200, { run: modelTest });
