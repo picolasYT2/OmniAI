@@ -4,7 +4,9 @@ const FREE_MODEL_PLAN = new Set(['claude-haiku-5.5', 'gpt-6.2-astra', 'gpt-6-lun
 const FINAL_FREE_PLAN = new Set(['openai/gpt-6-luna', 'deepseek/deepseek-v4-flash']);
 const NEW_SOURCES = ['freemodel', 'finalrouter', 'unorouter', 'literouter', 'groq', 'sambanova'];
 
+const DAHL_MODELS = new Set(['MiniMaxAI/MiniMax-M2.7', 'deepseek-ai/DeepSeek-V4-Flash-0731', 'zai-org/GLM-5.3-Flash']);
 const SOURCES = [
+  ['dahl', 'https://inference.dahl.global/v1/', 'DAHL_API_KEY'],
   ['groq', 'https://api.groq.com/openai/v1/', 'GROQ_API_KEY'],
   ['sambanova', 'https://api.sambanova.ai/v1/', 'SAMBANOVA_API_KEY'],
   ['xkiro', 'https://api.xkiro.com/v1/', 'XKIRO_API_KEY'],
@@ -24,6 +26,7 @@ export const isQwenModel = id => typeof id === 'string' && /(?:^|[\/_.:-])qwen/i
 
 function isFree(source, entry) {
   if (typeof entry?.id !== 'string' || !/^[a-zA-Z0-9_./:-]{1,180}$/.test(entry.id) || isQwenModel(entry.id)) return false;
+  if (source === 'dahl') return DAHL_MODELS.has(entry.id);
   if (source === 'groq') return ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'].includes(entry.id);
   if (source === 'sambanova') return ['gpt-oss-120b', 'gemma-4-31B-it'].includes(entry.id);
   if (source === 'literouter') return entry.id.endsWith(':free') && entry.free === true && entry.type === 'chat';
@@ -70,9 +73,26 @@ export function createFreeProviders(env) {
   });
 }
 
+// Dahl keys spend only tokens explicitly allocated to them. Never buy or
+// transfer credits automatically. An empty key cannot publish any routes.
+async function checkDahlBalance(provider) {
+  const response = await fetch(new URL('/tokens/current', provider.url), {
+    headers: { authorization: 'Bearer ' + provider.key },
+    redirect: 'error', signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error('http_' + response.status);
+  }
+  const data = await response.json();
+  if (!Number.isFinite(data.available_tokens)) throw new Error('invalid_balance');
+  if (data.available_tokens <= 0) throw new Error('quota_exhausted');
+}
+
 async function freeCatalog(provider) {
   if (provider.catalog?.expiresAt > Date.now()) return provider.catalog.models;
   provider.pendingCatalog ??= (async () => {
+    if (provider.id === 'dahl') await checkDahlBalance(provider);
     const response = await fetch(new URL('models', provider.url), {
       headers: { authorization: 'Bearer ' + provider.key },
       redirect: 'error', signal: AbortSignal.timeout(15_000),
@@ -86,15 +106,26 @@ async function freeCatalog(provider) {
     const restricted = provider.id === 'freemodel' ? FREE_MODEL_PLAN : provider.id === 'finalrouter' ? FINAL_FREE_PLAN : null;
     // These services use the same model IDs for paid and free requests. Serve
     // only keys whose catalog is still restricted to the documented free plan.
-    const freeData = restricted && value.data.some(entry => !restricted.has(entry.id)) ? [] : value.data;
+    const restrictedPlan = !!restricted && value.data.some(entry => !restricted.has(entry.id));
+    const freeData = restrictedPlan ? [] : value.data;
     const models = new Map(freeData.filter(entry => isFree(provider.id, entry) &&
       entry.access?.available !== false && !entry.maintenance_until).map(entry => [entry.id, entry]));
     for (const model of provider.results.keys()) {
       if (!models.has(model)) provider.results.delete(model);
     }
+    provider.catalogInfo = { total: value.data.length, eligible: models.size,
+      reason: restrictedPlan ? 'free_plan_not_confirmed' : models.size ? undefined : 'no_eligible_free_models' };
+    provider.error = undefined;
     provider.catalog = { models, expiresAt: Date.now() + CATALOG_TTL };
     return models;
-  })().finally(() => { provider.pendingCatalog = undefined; });
+  })().catch(error => {
+    provider.error = /^http_\d{3}$|^invalid_catalog$|^invalid_balance$|^quota_exhausted$/.test(error.message)
+      ? error.message : 'catalog_unavailable';
+    // Do not serve a stale paid/unauthorized catalog after a failed refresh.
+    // Preserve previous probe results for recovery once the catalog is valid.
+    provider.catalog = undefined;
+    throw error;
+  }).finally(() => { provider.pendingCatalog = undefined; });
   return provider.pendingCatalog;
 }
 
@@ -142,13 +173,13 @@ function replyIsValid(reply) {
 
 async function probe(provider, model, stream, matchesModel) {
   try {
-    const signal = AbortSignal.timeout(15_000);
+    const signal = AbortSignal.timeout(35_000);
     const response = await fetch(new URL('chat/completions', provider.url), {
       method: 'POST', redirect: 'error', signal,
       headers: { authorization: 'Bearer ' + provider.key, 'content-type': 'application/json',
         accept: stream ? 'text/event-stream' : 'application/json' },
       body: JSON.stringify({
-        model, stream, ...(['freemodel', 'unorouter'].includes(provider.id) ? { max_completion_tokens: 512 } : { max_tokens: 256 }),
+        model, stream, ...(['freemodel', 'unorouter'].includes(provider.id) ? { max_completion_tokens: 1024 } : { max_tokens: 1024 }),
         messages: [{ role: 'user', content: 'Reply with only the word PONG.' }],
       }),
     });
@@ -163,8 +194,11 @@ async function probe(provider, model, stream, matchesModel) {
     }
     if (!stream) {
       const data = await response.json();
-      return matchesModel(data.model) && replyIsValid(data.choices?.[0]?.message?.content)
-        ? 'ok' : 'invalid_response';
+      if (data.error) return 'provider_response_error';
+      if (!matchesModel(data.model)) return 'unexpected_model';
+      const choice = data.choices?.[0];
+      if (choice?.finish_reason === 'length' && !replyIsValid(choice?.message?.content)) return 'output_limit';
+      return replyIsValid(choice?.message?.content) ? 'ok' : 'invalid_response';
     }
     if (!response.headers.get('content-type')?.startsWith('text/event-stream')) {
       await response.body?.cancel();
@@ -198,7 +232,18 @@ export async function verifyFreeProvider(provider) {
   try {
     provider.error = undefined;
     provider.testing = true;
-    const models = [...(await freeCatalog(provider)).keys()].filter(model => !isVerified(provider, model));
+    const models = [...(await freeCatalog(provider)).keys()].filter(model => {
+      const result = provider.results.get(model);
+      if (result?.runtime_error) return (result.retryAt ?? 0) <= Date.now();
+      if (isVerified(provider, model)) return false;
+      // A denied or exhausted model is not fixed by hammering the upstream.
+      // Check again periodically, but less frequently than transient failures.
+      const permanent = ['http_401', 'http_402', 'http_403', 'consent_required'];
+      if ([result?.plain, result?.stream].some(code => permanent.includes(code))) {
+        return Date.now() - (result.checkedAt ?? 0) >= 60 * 60_000;
+      }
+      return true;
+    });
     if (provider.id === 'unorouter') {
       const priority = ['claude-haiku-5-5:free', 'gpt-6-luna:free'];
       models.sort((a, b) => Number(priority.includes(b)) - Number(priority.includes(a)));
@@ -220,22 +265,22 @@ export async function verifyFreeProvider(provider) {
           return servedModel === value;
         };
         const upstream = upstreamId(provider, model);
-        let plain = provider.results.get(model)?.plain;
+        let plain = provider.results.get(model)?.runtime_error ? undefined : provider.results.get(model)?.plain;
         if (plain !== 'ok') {
           plain = await probe(provider, upstream, false, matchesModel);
-          provider.results.set(model, { plain, stream: 'not_tested' });
+          provider.results.set(model, { plain, stream: 'not_tested', checkedAt: Date.now() });
           if (plain === 'ok' && ['unorouter', 'literouter'].includes(provider.id)) {
             await delay(provider.id === 'literouter' ? 8_000 : 63_000, undefined, { ref: false });
           }
         }
         const stream = plain === 'ok' ? await probe(provider, upstream, true, matchesModel) : 'not_tested';
-        provider.results.set(model, { plain, stream, ...(servedModel ? { served_model: servedModel } : {}) });
+        provider.results.set(model, { plain, stream, checkedAt: Date.now(), ...(servedModel ? { served_model: servedModel } : {}) });
         console.log('[free-model]', provider.id, provider.slot, model, plain, stream);
         if (provider.id === 'literouter') await delay(8_000, undefined, { ref: false });
       }
     }));
   } catch (error) {
-    provider.error = /^http_\d{3}$|^invalid_catalog$/.test(error.message) ? error.message : 'catalog_unavailable';
+    provider.error ??= 'catalog_unavailable';
     console.log('[free-catalog]', provider.id, provider.slot, provider.error);
   } finally {
     provider.testing = false;
@@ -244,13 +289,30 @@ export async function verifyFreeProvider(provider) {
 
 function isVerified(provider, model) {
   const result = provider.results.get(model);
-  return result?.plain === 'ok' && result.stream === 'ok' && provider.catalog?.models.has(model);
+  return !provider.error && result?.plain === 'ok' && result.stream === 'ok' && provider.catalog?.models.has(model);
 }
 
 function publicId(provider, model) {
+  if (provider.id === 'dahl') return 'dahl/' + model;
   if (provider.id === 'freeai') return 'freeai/' + model;
   if (['pirouter', 'rerouter', 'experiential', ...NEW_SOURCES].includes(provider.id)) return modelIdentity(provider, model);
   return model;
+}
+
+export function recordRouteOutcome(provider, model, error) {
+  if (!provider || !model) return;
+  const result = provider.results.get(model);
+  if (!result) return;
+  if (!error) {
+    delete result.runtime_error;
+    delete result.retryAt;
+    return;
+  }
+  // A malformed request is not evidence that a model is offline.
+  if ([400, 404, 413, 422].includes(error.status)) return;
+  result.runtime_error = error.code || 'provider_error';
+  const retryAfter = Number(error.headers?.['retry-after']);
+  result.retryAt = Date.now() + Math.max(60_000, Number.isFinite(retryAfter) ? retryAfter * 1000 : 0);
 }
 
 export function freeModelRoute(providers, id) {
@@ -258,16 +320,23 @@ export function freeModelRoute(providers, id) {
     .filter(model => isVerified(provider, model))
     .map(model => ({ provider, model: upstreamId(provider, model), catalogModel: model })));
   const direct = routes.filter(({ provider, catalogModel }) => publicId(provider, catalogModel) === id);
-  const preferred = direct[0];
+  const known = providers.flatMap(provider => [...provider.results.keys()].map(catalogModel => ({ provider, catalogModel })))
+    .find(({ provider, catalogModel }) => publicId(provider, catalogModel) === id);
+  const preferred = direct[0] ?? known;
   if (!preferred) return;
   const identity = modelIdentity(preferred.provider, preferred.catalogModel);
-  const alternatives = routes.filter(route => route.provider !== preferred.provider &&
+  const candidates = routes.filter(route =>
     (route.provider.id === preferred.provider.id
       ? route.catalogModel === preferred.catalogModel
-      : route.provider.id !== 'freeai' && preferred.provider.id !== 'freeai' &&
-        modelIdentity(route.provider, route.catalogModel) === identity));
-  alternatives.sort((a, b) => Number(b.provider.id === preferred.provider.id) - Number(a.provider.id === preferred.provider.id));
-  return { ...preferred, fallbacks: alternatives };
+      : !['freeai', 'dahl'].includes(route.provider.id) && !['freeai', 'dahl'].includes(preferred.provider.id) &&
+        modelIdentity(route.provider, route.catalogModel) === identity) || direct.includes(route));
+  // Prefer a working backup rather than hitting a known failing primary on
+  // every chat turn. A cooldown does not erase the model from the catalog.
+  const cooling = candidate => (candidate.provider.results.get(candidate.catalogModel)?.retryAt ?? 0) > Date.now();
+  candidates.sort((a, b) => Number(cooling(a)) - Number(cooling(b)) ||
+    Number(b.provider.id === preferred.provider.id) - Number(a.provider.id === preferred.provider.id));
+  if (!candidates.length) return;
+  return { ...candidates[0], fallbacks: candidates.slice(1) };
 }
 
 export function verifiedFreeModels(provider) {

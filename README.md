@@ -93,3 +93,13 @@ En `/dashboard`, **Probar todos los modelos** envía una solicitud de texto a
 cada modelo del catálogo. La prueba es compartida entre visitantes y el
 resultado se vuelve a usar durante 15 minutos. Las solicitudes de diagnóstico
 no se suman a las métricas de tráfico de chat o Work.
+
+### Dahl Inference
+
+`DAHL_API_KEY` se guarda exclusivamente en Render. Su catálogo de texto
+usa solo los IDs exactos certificados por las pruebas de respuesta y streaming.
+Antes de publicar rutas se consulta `/tokens/current`: si la clave no tiene
+tokens asignados, se ocultan todas sus rutas y el administrador ve el motivo.
+Dahl usa créditos asignados manualmente; Vértice nunca compra ni asigna créditos.
+El saldo se vuelve a consultar cada minuto al hacer peticiones y durante las
+verificaciones periódicas. El catálogo gratuito no incluye modelos Qwen.

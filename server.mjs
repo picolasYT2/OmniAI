@@ -1,6 +1,6 @@
 import { dashboardSnapshot, observeStream, trackRequest } from './dashboard.mjs';
 import { createWorkService, WorkError } from './work/service.mjs';
-import { createFreeProviders, freeModelRoute, isQwenModel, stillFree, verifiedFreeModels, verifyFreeProvider } from './free-providers.mjs';
+import { createFreeProviders, freeModelRoute, isQwenModel, recordRouteOutcome, stillFree, verifiedFreeModels, verifyFreeProvider } from './free-providers.mjs';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -76,7 +76,7 @@ function readConfig(env) {
       id === 'nvidia' || id === 'ovh' ? OVH_BASE :
         env[prefix + '_BASE_URL']?.trim();
     const filter = env[prefix + '_MODELS']?.split(',').map(value => value.trim()).filter(Boolean);
-    if (!base) {
+    if (!base || (['duck', 'glm', 'ovh'].includes(id) && !filter?.length)) {
       providers.set(id, { id, enabled: false });
       continue;
     }
@@ -236,7 +236,8 @@ async function fetchCatalog(provider, timeout) {
     provider.catalog = catalog;
     return catalog;
   } catch (error) {
-    return { state: 'unavailable', models: [], error: error.name === 'TimeoutError' ? 'provider_timeout' : error.code ?? 'provider_error' };
+    const upstream = error instanceof ApiError ? /HTTP (\d{3})/.exec(error.message)?.[1] : null;
+    return { state: 'unavailable', models: [], error: upstream ? 'http_' + upstream : error.name === 'TimeoutError' ? 'provider_timeout' : error.code ?? 'provider_error' };
   }
 }
 
@@ -360,15 +361,23 @@ async function callChatRoute(route, signal, body) {
       const response = await callProvider(candidate.provider, 'chat/completions',
         AbortSignal.any([signal, attempt.signal]), request(candidate), candidate.catalogModel);
       const expectedModel = candidate.provider.id === 'finalrouter' ? candidate.model : undefined;
-      if (body.stream) return await prepareStream(response, expectedModel);
+      if (body.stream) {
+        const prepared = await prepareStream(response, expectedModel);
+        recordRouteOutcome(candidate.provider, candidate.catalogModel);
+        return prepared;
+      }
       const result = await response.json();
       if (expectedModel && result.model !== expectedModel) {
         throw new ApiError(502, 'unexpected_model', 'El proveedor eligió otro modelo.');
       }
       if (!hasCompletion(result)) throw new ApiError(502, 'empty_provider_response', 'El proveedor devolvió una respuesta vacía.');
+      recordRouteOutcome(candidate.provider, candidate.catalogModel);
       return Response.json({ ...result, model: body.model });
     } catch (error) {
       signal.throwIfAborted();
+      recordRouteOutcome(candidate.provider, candidate.catalogModel, error);
+      console.warn('[route-failure]', candidate.provider.id, candidate.provider.slot, candidate.catalogModel,
+        error instanceof ApiError ? (error.code + (error.message.match(/HTTP \d{3}/)?.[0] ? ':' + error.message.match(/HTTP \d{3}/)[0] : '')) : error.name);
       lastError = error;
     } finally {
       clearTimeout(timer);
@@ -720,7 +729,12 @@ const server = createServer(async (req, res) => {
             checks: Array.from(primary.results, ([id, result]) => ({ id, ...result })),
             credentials: slots.map(provider => ({
               slot: provider.slot, testing: provider.testing, model_count: verifiedFreeModels(provider).length,
+              catalog: provider.catalogInfo,
               ...(provider.error ? { error: provider.error } : {}),
+              checks: Array.from(provider.results, ([id, result]) => ({
+                id, plain: result.plain, stream: result.stream,
+                ...(result.runtime_error ? { runtime_error: result.runtime_error, retryAt: result.retryAt } : {}),
+              })),
             })),
           };
         })) });

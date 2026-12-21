@@ -377,15 +377,46 @@ async function loadProviders() {
   adminForm.hidden = true;
   adminContent.hidden = false;
   byId('admin-lock').hidden = false;
-  const failed = providers.filter(p => ['unavailable', 'empty'].includes(p.status) || p.credentials?.some(c => c.error || (!c.testing && !c.model_count)));
-  byId('admin-status').textContent = failed.length ? failed.length + ' proveedores necesitan revisión.' : 'No se detectaron proveedores con errores.';
-  byId('admin-providers').replaceChildren(...failed.map(p => {
+  const labels = {
+    http_401: 'Clave inválida o revocada', http_402: 'Créditos agotados o modelo de pago',
+    http_403: 'Acceso rechazado por el proveedor', http_429: 'Límite de solicitudes',
+    http_503: 'Proveedor temporalmente saturado', consent_required: 'Consentimiento pendiente en el proveedor',
+    quota_exhausted: 'Sin tokens asignados a esta clave', invalid_balance: 'Saldo no verificable',
+    free_plan_not_confirmed: 'No se pudo confirmar el plan gratuito',
+    no_eligible_free_models: 'Sin modelos gratuitos elegibles', unexpected_model: 'Respuesta de un modelo distinto',
+    invalid_response: 'Respuesta de prueba no válida', invalid_stream: 'Streaming no válido',
+    output_limit: 'La respuesta superó el límite de prueba', timeout: 'Tiempo de espera agotado',
+    provider_error: 'Error de conexión', catalog_unavailable: 'Catálogo inaccesible',
+    provider_timeout: 'Tiempo de espera agotado', empty: 'Sin modelos habilitados',
+    disabled: 'Deshabilitado',
+  };
+  const explain = code => labels[code] || code;
+  const active = providers.filter(p => p.model_count > 0);
+  const offline = providers.filter(p => !p.model_count && !['disabled', 'checking'].includes(p.status));
+  const checking = providers.filter(p => p.status === 'checking' && !p.model_count);
+  const degraded = active.filter(p => p.credentials?.some(c => c.error || (!c.testing && !c.model_count) ||
+    c.checks?.some(x => x.runtime_error)));
+  byId('admin-status').textContent = active.length + ' activos · ' + degraded.length +
+    ' activos con incidencias de respaldo · ' + offline.length + ' sin servicio' +
+    (checking.length ? ' · ' + checking.length + ' comprobando' : '');
+  byId('admin-providers').replaceChildren(...providers.map(p => {
     const row = elt('li');
     const description = p.credentials?.map(c => {
       const slot = c.slot === 'primary' ? 'Principal' : c.slot === 'backup' ? 'Respaldo' : 'Respaldo 2';
-      return slot + ' · ' + (c.error || (c.testing ? 'comprobando' : c.model_count ? c.model_count + ' modelos' : 'sin modelos verificados'));
-    }).join(' / ') ?? (p.error || p.status);
-    row.append(elt('strong', p.id), elt('span', description));
+      const failures = new Map();
+      for (const check of c.checks || []) {
+        const code = check.runtime_error || (check.plain !== 'ok' ? check.plain : check.stream !== 'ok' ? check.stream : '');
+        if (code && code !== 'not_tested') failures.set(code, (failures.get(code) || 0) + 1);
+      }
+      const detail = c.error ? explain(c.error) : c.testing ? 'Comprobando' :
+        c.model_count ? c.model_count + ' modelos verificados' : c.catalog?.reason ? explain(c.catalog.reason) :
+        failures.size ? '0 modelos verificados' : 'Sin modelos verificados';
+      const reasons = [...failures].map(([code, n]) => explain(code) + ' (' + n + ')').join(', ');
+      return slot + ' · ' + detail + (reasons && !c.error ? ' · ' + reasons : '');
+    }).join(' / ') ?? explain(p.error || (p.model_count ? p.model_count + ' modelos' : p.status));
+    const status = p.model_count ? 'Activo' : p.status === 'checking' ? 'Comprobando' :
+      p.status === 'disabled' ? 'Deshabilitado' : 'No disponible';
+    row.append(elt('strong', p.id + ' · ' + status), elt('span', description));
     return row;
   }));
   return true;
