@@ -1,15 +1,15 @@
-.mode-control { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid #482824; border-radius: 999px; background: #1b0e0d; }
+.mode-control { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid #2e3a49; border-radius: 999px; background: #141920; }
 .mode-control button { border: 0; border-radius: 999px; background: transparent; color: var(--muted); font-size: 13px; font-weight: 700; padding: 5px 12px; cursor: pointer; }
-.mode-control button[aria-pressed="true"] { background: #51251e; color: #fff0e9; }
+.mode-control button[aria-pressed="true"] { background: #2a3b50; color: #eff7fa; }
 .work-activity, .work-downloads {
-  margin-top: 12px; padding: 10px 12px; border: 1px solid #482824; border-radius: 12px;
+  margin-top: 12px; padding: 10px 12px; border: 1px solid #2e3a49; border-radius: 12px;
   color: var(--muted); font-size: 13px;
 }
 .work-activity summary { cursor: pointer; color: var(--text); }
 .work-activity ol { margin: 8px 0 0; padding-left: 22px; }
 .work-downloads { display: flex; gap: 6px; flex-wrap: wrap; }
 .work-downloads button {
-  border: 1px solid #5a3732; border-radius: 8px; background: #211312; color: var(--text);
+  border: 1px solid #3d515a; border-radius: 8px; background: #191e25; color: var(--text);
   padding: 6px 10px; overflow-wrap: anywhere;
 }
 .work-downloads button:hover { border-color: var(--accent); }
