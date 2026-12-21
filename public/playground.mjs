@@ -11,6 +11,13 @@ const ui = Object.fromEntries([
 
 const storageKey = 'vertice-playground-chats-v1';
 const names = new Map([
+  ['openai/gpt-6.3-astra', 'GPT-6.3 Astra'],
+  ['openai/gpt-6.2-astra', 'GPT-6.2 Astra'],
+  ['openai/gpt-6.2-sol', 'GPT-6.2 Sol'],
+  ['openai/gpt-6-luna', 'GPT-6 Luna'],
+  ['google/gemma-4-31b-it', 'Gemma 4 31B'],
+  ['deepseek/deepseek-v4.1-flash-latest', 'DeepSeek V4.1 Flash'],
+  ['rerouter/rerouter-auto', 'Selección automática'],
   ['gpt6', 'GPT‑6'],
   ['gemini/gemini-auto', 'Gemini'],
   ['qwen/qwen3', 'Qwen3'],
@@ -45,7 +52,7 @@ const names = new Map([
 ]);
 const modelName = id => {
   if (typeof id !== 'string') return '';
-  const label = id.replace(/^(?:freeai|free)\//i, '').replace(/:free$/i, '');
+  const label = id.replace(/^(?:freeai|free)\//i, '').replace(/(?::free|-free)$/i, '').replace(/\s*\(free\)$/i, '').replace(/^free[-\s]+/i, '');
   return names.get(id) ?? names.get(label) ?? label;
 };
 const mobile = matchMedia('(max-width: 720px)');
