@@ -146,9 +146,9 @@ async function readRequest(req) {
   }
 }
 
-async function callProvider(provider, path, signal, body) {
+async function callProvider(provider, path, signal, body, catalogModel = body?.model) {
   if (body && freeProviders.includes(provider)) {
-    if (!await stillFree(provider, body.model)) {
+    if (!await stillFree(provider, catalogModel)) {
       throw new ApiError(503, 'free_model_unavailable', 'El modelo no está disponible en el catálogo gratuito.');
     }
     // Forward common chat options without provider/model overrides or paid add-ons.
@@ -282,6 +282,98 @@ function resolveModel(config, modelId) {
   return { provider, model };
 }
 
+function hasCompletion(result) {
+  return Array.isArray(result?.choices) && result.choices.some(choice => {
+    const message = choice?.message ?? choice?.delta;
+    return message && (
+      (typeof message.content === 'string' && message.content.trim()) ||
+      (Array.isArray(message.content) && message.content.length) ||
+      (typeof message.refusal === 'string' && message.refusal.trim()) ||
+      (Array.isArray(message.tool_calls) && message.tool_calls.length) ||
+      message.function_call
+    );
+  });
+}
+
+async function prepareStream(response) {
+  if (!response.body || !/^text\/event-stream(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')) {
+    await response.body?.cancel();
+    throw new ApiError(502, 'invalid_provider_response', 'El proveedor no devolvió una secuencia SSE.');
+  }
+  // Wait for usable output before committing headers. Once a client sees
+  // output, changing providers would mix two independent completions.
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const buffered = [];
+  let bytes = 0;
+  let pending = '';
+  try {
+    while (bytes < 256_000) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffered.push(value);
+      bytes += value.byteLength;
+      pending += decoder.decode(value, { stream: true });
+      const lines = pending.split('\n');
+      pending = lines.pop();
+      for (const line of lines) {
+        if (!line.startsWith('data:')) continue;
+        const payload = line.slice(5).trim();
+        if (payload === '[DONE]') throw new Error('empty_stream');
+        const event = JSON.parse(payload);
+        if (event.error) throw new Error('provider_stream_error');
+        if (hasCompletion(event)) {
+          return new Response(Readable.toWeb(Readable.from((async function* () {
+            try {
+              yield* buffered;
+              while (true) {
+                const chunk = await reader.read();
+                if (chunk.done) return;
+                yield chunk.value;
+              }
+            } finally {
+              await reader.cancel().catch(() => {});
+              reader.releaseLock();
+            }
+          })())), { headers: response.headers });
+        }
+      }
+    }
+  } catch {
+    // Invalid SSE, an upstream error or a timeout before the first answer.
+  }
+  await reader.cancel().catch(() => {});
+  reader.releaseLock();
+  throw new ApiError(502, 'empty_provider_response', 'El proveedor no inició una respuesta válida.');
+}
+
+async function callChatRoute(route, signal, body) {
+  const request = candidate => ({ ...body, model: candidate.model });
+  if (!route.catalogModel) {
+    return callProvider(route.provider, 'chat/completions', signal, request(route));
+  }
+  let lastError;
+  for (const candidate of [route, ...route.fallbacks]) {
+    signal.throwIfAborted();
+    const attempt = new AbortController();
+    const timer = setTimeout(() => attempt.abort(), 40_000);
+    try {
+      const response = await callProvider(candidate.provider, 'chat/completions',
+        AbortSignal.any([signal, attempt.signal]), request(candidate), candidate.catalogModel);
+      if (body.stream) return await prepareStream(response);
+      const result = await response.json();
+      if (!hasCompletion(result)) throw new ApiError(502, 'empty_provider_response', 'El proveedor devolvió una respuesta vacía.');
+      return Response.json({ ...result, model: body.model });
+    } catch (error) {
+      signal.throwIfAborted();
+      lastError = error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastError;
+}
+
 async function chat(req, res, config) {
   const body = await readRequest(req);
   if (typeof body?.model !== 'string' || !Array.isArray(body.messages) || body.messages.length === 0 ||
@@ -289,7 +381,8 @@ async function chat(req, res, config) {
       (body.stream !== undefined && typeof body.stream !== 'boolean')) {
     throw new ApiError(400, 'invalid_request', 'Enviá model, messages y, opcionalmente, stream como booleano.');
   }
-  const { provider, model } = resolveModel(config, body.model);
+  const route = resolveModel(config, body.model);
+  const { provider } = route;
   const imageInput = body.messages.some(message => Array.isArray(message.content) &&
     message.content.some(part => part?.type === 'image_url'));
   if (imageInput) {
@@ -309,8 +402,8 @@ async function chat(req, res, config) {
   res.once('close', abort);
   if (res.destroyed) client.abort();
   try {
-    const response = await callProvider(provider, 'chat/completions', AbortSignal.any([timeout, client.signal]), {
-      ...body, model, stream: body.stream ?? false,
+    const response = await callChatRoute(route, AbortSignal.any([timeout, client.signal]), {
+      ...body, stream: body.stream ?? false,
     });
     if (body.stream) {
       if (!response.body || !/^text\/event-stream(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')) {
@@ -322,16 +415,7 @@ async function chat(req, res, config) {
       return;
     }
     const result = await response.json();
-    if (!Array.isArray(result?.choices) || !result.choices.some(choice => {
-      const message = choice?.message;
-      return message && (
-        (typeof message.content === 'string' && message.content.trim()) ||
-        (Array.isArray(message.content) && message.content.length) ||
-        (typeof message.refusal === 'string' && message.refusal.trim()) ||
-        (Array.isArray(message.tool_calls) && message.tool_calls.length) ||
-        message.function_call
-      );
-    })) {
+    if (!hasCompletion(result)) {
       throw new ApiError(502, 'empty_provider_response', provider.id + ' devolvió una respuesta vacía.');
     }
     sendJson(res, 200, result);
@@ -392,11 +476,11 @@ const work = createWorkService({
     try { resolveModel(config, id); return true; } catch { return false; }
   },
   async complete(id, messages, signal) {
-    const { provider, model } = resolveModel(config, id);
+    const route = resolveModel(config, id);
     try {
       const timeout = AbortSignal.timeout(80_000);
-      const response = await callProvider(provider, 'chat/completions', AbortSignal.any([signal, timeout]), {
-        model, messages, stream: false,
+      const response = await callChatRoute(route, AbortSignal.any([signal, timeout]), {
+        model: id, messages, stream: false,
       });
       const data = await response.json();
       const text = data.choices?.[0]?.message?.content;
@@ -510,6 +594,11 @@ const server = createServer(async (req, res) => {
 });
 server.listen(config.port, config.host, () => {
   console.log('Vértice API · http://' + config.host + ':' + config.port);
-  for (const provider of freeProviders) void verifyFreeProvider(provider);
+  for (const provider of freeProviders) {
+    void verifyFreeProvider(provider);
+    if (['pirouter', 'rerouter', 'experiential'].includes(provider.id)) {
+      setInterval(() => { if (!provider.testing) void verifyFreeProvider(provider); }, 15 * 60_000).unref();
+    }
+  }
 });
 process.once('SIGTERM', () => { work.stop(); server.close(); });
