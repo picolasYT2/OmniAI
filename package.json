@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node --env-file-if-exists=.env server.mjs",
-    "check": "node --check server.mjs && node --check smoke.mjs && node --check public/playground.mjs && node --check public/chat-format.mjs && node --check public/home.mjs && node --check public/work.mjs && node --check work/agent.mjs && node --check work/service.mjs",
+    "check": "node --check server.mjs && node --check smoke.mjs && node --check public/playground.mjs && node --check public/chat-format.mjs && node --check public/home.mjs && node --check public/work.mjs && node --check work/agent.mjs && node --check work/service.mjs && node --check dashboard.mjs && node --check free-providers.mjs && node --check public/dashboard-ui.mjs",
     "smoke": "node --env-file-if-exists=.env smoke.mjs",
     "precheck": "npm ci --omit=dev"
   },
@@ -17,6 +17,7 @@
     "@mariozechner/pi-agent-core": "0.73.1",
     "@mariozechner/pi-ai": "0.73.1",
     "fflate": "0.8.2",
+    "geoip-country": "5.0.202612190236",
     "typebox": "1.1.24"
   }
 }

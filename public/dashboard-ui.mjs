@@ -1,0 +1,193 @@
+const byId = id => document.getElementById(id);
+const n = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 });
+const dates = new Intl.DateTimeFormat('es-AR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Buenos_Aires' });
+const regions = new Intl.DisplayNames('es-AR', { type: 'region', fallback: 'none' });
+const SVG = 'http://www.w3.org/2000/svg';
+const pageSize = 10;
+const statuses = {
+  ok: ['Operativo', 'ok'], degraded: ['Degradado', 'warn'], offline: ['Sin conexión', 'bad'],
+  no_data: ['Sin pruebas', ''], verified: ['Verificado', 'ok'],
+};
+const bench = {
+  agentic: {
+    note: 'Terminal-Bench 4.1 · porcentaje de tareas resueltas. Cada resultado corresponde a un modelo y un agente.',
+    credit: 'Ver Terminal-Bench 4.1 ↗', href: 'https://www.tbench.ai/?version=4.1', unit: '%', max: 100,
+    points: [['Copilot Fusion Max · GitHub Copilot', 71.2], ['GPT-6.3 Astra Max · Codex', 68.2], ['Claude Opus 5.5 Max · Claude Code', 65.8], ['Claude Fable 5.2 Max · Claude Code', 65.8], ['Gemini 4 Carbon High · Antigravity CLI', 64.5]],
+  },
+  coding: {
+    note: 'Code Arena WebDev · rating de la evaluación de desarrollo web. Los valores pueden cambiar con nuevos votos.',
+    credit: 'Ver Code Arena WebDev ↗', href: 'https://arena.ai/leaderboard/code/webdev', unit: ' pts', max: 2000,
+    points: [['GPT-6.3 Astra Max', 1942], ['Claude Opus 5.5 Max', 1819], ['GPT-6.2 Astra Max', 1777], ['Claude Sonnet 5.5 xHigh', 1771], ['Gemini 4 Neon xHigh', 1759]],
+  },
+};
+
+let snapshot, geography, mapKey, page = 0, fetching = false, refreshedAt = 0;
+const label = id => ({
+  gpt6: 'GPT-6', 'gemini/gemini-auto': 'Gemini', 'rerouter/rerouter-auto': 'Selección automática',
+  'google/gemma-4-31b-it': 'Gemma 4 31B', 'deepseek/deepseek-v4.1-flash-latest': 'DeepSeek V4.1 Flash',
+})[id] ?? id.replace(/^(?:(?:freeai|free)\/)+/i, '').replace(/(?::free|-free)$/i, '');
+const country = code => regions.of(code) ?? code;
+const time = seconds => {
+  const mins = Math.floor(seconds / 60);
+  const days = Math.floor(mins / 1440);
+  const hours = Math.floor(mins / 60) % 24;
+  return days ? days + ' d ' + hours + ' h' : hours ? hours + ' h ' + (mins % 60) + ' min' : mins ? mins + ' min' : Math.floor(seconds) + ' s';
+};
+function elt(tag, value, className) {
+  const node = document.createElement(tag);
+  if (value !== undefined) node.textContent = value;
+  if (className) node.className = className;
+  return node;
+}
+function vector(tag, attributes) {
+  const node = document.createElementNS(SVG, tag);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  return node;
+}
+function badge(state) {
+  const [name, tone] = statuses[state] ?? statuses.no_data;
+  return elt('span', name, ('badge ' + tone).trim());
+}
+function bars(container, rows, max, suffix = '') {
+  if (container.childNodes.length && container.dataset.signature === JSON.stringify(rows)) return;
+  container.dataset.signature = JSON.stringify(rows);
+  container.replaceChildren(...rows.map(([name, value]) => {
+    const li = elt('li');
+    const details = elt('div', undefined, 'rank-name');
+    const meter = elt('progress', undefined, 'rank-bar');
+    meter.max = max;
+    meter.value = value;
+    meter.setAttribute('aria-label', name);
+    details.append(elt('strong', name), elt('span', n.format(value) + suffix));
+    li.append(details, meter);
+    return li;
+  }));
+  if (!rows.length) container.append(elt('li', 'Todavía no se registraron peticiones.', 'empty'));
+}
+function renderBenchmark(type) {
+  const data = bench[type];
+  for (const id of ['agentic', 'coding']) byId(id).setAttribute('aria-pressed', String(type === id));
+  byId('benchmark-notes').textContent = data.note;
+  bars(byId('bench-rows'), data.points, data.max, data.unit);
+  Object.assign(byId('benchmark-link'), { textContent: data.credit, href: data.href });
+}
+function renderMap(countries, unknown) {
+  const signature = JSON.stringify([countries, unknown]);
+  if (!geography || mapKey === signature) return;
+  mapKey = signature;
+  const routes = byId('routes');
+  const [endX, endY] = geography.hub;
+  routes.replaceChildren();
+  byId('countries').replaceChildren();
+  let drawn = 0;
+  for (const { code, count } of countries.slice(0, 8)) {
+    const li = elt('li', country(code) + ' · ' + n.format(count));
+    byId('countries').append(li);
+    const origin = geography.countries[code];
+    if (!origin) continue;
+    const [x, y] = origin;
+    const rise = Math.min(Math.abs(endX - x) * .22 + 18, 92, (y + endY) / 2 - 12);
+    const path = 'M'+x+','+y+' Q'+((x+endX)/2)+','+((y+endY)/2-rise)+' '+endX+','+endY;
+    const arrow = vector('path', { d: path, class: 'route' });
+    const title = vector('title', {});
+    title.textContent = country(code) + ' · ' + n.format(count) + ' peticiones';
+    arrow.append(title);
+    routes.append(arrow, vector('path', { d: path, class: 'trace', 'aria-hidden': true }), vector('circle', { cx: x, cy: y, r: 3.5, class: 'map-dot' }));
+    drawn++;
+  }
+  byId('map-note').textContent = drawn ? 'Se muestran hasta ocho países.' + (unknown ? ' Origen sin identificar · ' + n.format(unknown) + '.' : '') :
+    unknown ? n.format(unknown) + ' peticiones con origen sin identificar.' : 'Las flechas aparecen al registrar peticiones con un país identificable.';
+}
+function renderModels() {
+  if (!snapshot) return;
+  const filter = byId('search').value.trim().toLowerCase();
+  const models = snapshot.models.filter(m => (m.id + ' ' + label(m.id) + ' ' + m.provider).toLowerCase().includes(filter));
+  const pages = Math.max(1, Math.ceil(models.length / pageSize));
+  page = Math.min(page, pages - 1);
+  const body = byId('model-rows');
+  body.replaceChildren();
+  for (const m of models.slice(page * pageSize, (page+1) * pageSize)) {
+    const tr = elt('tr');
+    const details = elt('td');
+    details.append(elt('strong', label(m.id)));
+    const status = elt('td');
+    status.append(badge(m.state));
+    const action = elt('td');
+    const link = elt('a', 'Probar ↗');
+    link.href = '/playground?model=' + encodeURIComponent(m.id);
+    link.setAttribute('aria-label', 'Probar ' + label(m.id));
+    action.append(link);
+    tr.append(details, elt('td', m.provider), status, elt('td', m.latency_ms == null ? '—' : n.format(m.latency_ms) + ' ms'), elt('td', n.format(m.requests)), action);
+    body.append(tr);
+  }
+  if (!models.length) {
+    const row = elt('tr');
+    const cell = elt('td', filter ? 'No hay coincidencias.' : 'No hay modelos cargados.', 'empty');
+    cell.colSpan = 6;
+    row.append(cell);
+    body.append(row);
+  }
+  byId('prev').disabled = page === 0;
+  byId('next').disabled = page + 1 >= pages;
+  byId('catalog-page').textContent = models.length ? (page*pageSize+1) + '–' + Math.min((page+1)*pageSize, models.length) + ' de ' + models.length : '';
+}
+function render(data) {
+  snapshot = data;
+  refreshedAt = Date.now();
+  byId('service-status').replaceChildren(badge(data.status));
+  byId('service-note').textContent = data.status === 'degraded' ? 'La API responde; hay incidencias en rutas.' : 'La API está respondiendo.';
+  byId('uptime').textContent = time(data.uptime_seconds);
+  byId('started').textContent = 'Desde ' + dates.format(data.started_at) + ' · AR';
+  byId('requests').textContent = n.format(data.traffic.requests);
+  byId('success-rate').textContent = data.traffic.completed ? n.format(100 * data.traffic.success / data.traffic.completed) + '% exitosas de ' + n.format(data.traffic.completed) + ' finalizadas' : 'Sin peticiones finalizadas';
+  byId('ram').textContent = n.format(data.resources.rss / 1048576) + ' MiB';
+  byId('ram-limit').textContent = data.resources.memory_limit ? 'Límite contenedor · ' + n.format(data.resources.memory_limit / 1048576) + ' MiB' : 'Límite del contenedor sin informar';
+  byId('cpu').textContent = data.resources.cpu_percent == null ? '—' : n.format(data.resources.cpu_percent) + '%';
+  byId('catalog-summary').textContent = data.models.length + ' en el catálogo · estado según pruebas o peticiones recientes';
+  const top = data.top.map(m => [label(m.id), m.requests]);
+  bars(byId('top-models'), top, top[0]?.[1] || 1);
+  renderModels();
+  renderMap(data.traffic.countries, data.traffic.unknown);
+  byId('freshness').textContent = 'Actualizado ' + dates.format(data.updated_at);
+}
+async function refresh() {
+  if (fetching) return;
+  fetching = true;
+  byId('refresh').setAttribute('aria-busy', 'true');
+  try {
+    const response = await fetch('/v1/dashboard', { cache: 'no-store', signal: AbortSignal.timeout(18000) });
+    if (!response.ok) throw new Error('status');
+    render(await response.json());
+  } catch {
+    byId('freshness').textContent = snapshot ? 'Datos sin actualizar · ' + dates.format(snapshot.updated_at) : 'No se pudieron cargar los datos';
+    byId('service-status').replaceChildren(badge('offline'));
+    byId('service-note').textContent = 'El panel no pudo consultar la API.';
+  } finally {
+    byId('refresh').removeAttribute('aria-busy');
+    fetching = false;
+  }
+}
+byId('agentic').addEventListener('click', () => renderBenchmark('agentic'));
+byId('coding').addEventListener('click', () => renderBenchmark('coding'));
+byId('refresh').addEventListener('click', refresh);
+byId('search').addEventListener('input', () => { page = 0; renderModels(); });
+byId('prev').addEventListener('click', () => { page--; renderModels(); });
+byId('next').addEventListener('click', () => { page++; renderModels(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh(); });
+renderBenchmark('agentic');
+void refresh();
+setInterval(() => { if (!document.hidden) void refresh(); }, 30_000);
+setInterval(() => {
+  if(snapshot) byId('uptime').textContent = time(snapshot.uptime_seconds + Math.max(0, Date.now() - refreshedAt) / 1000);
+}, 1000);
+fetch('/dashboard-map.json').then(response => {
+  if (!response.ok) throw new Error('map');
+  return response.json();
+}).then(data => {
+  geography = data;
+  byId('map-grid').append(vector('path', { d: data.grid }));
+  byId('land').setAttribute('d', data.land);
+  const [cx, cy] = data.hub;
+  byId('map-origin').append(vector('circle', { cx, cy, r: 9, class: 'hub-halo' }), vector('circle', { cx, cy, r: 4, class: 'map-dot' }));
+  if (snapshot) renderMap(snapshot.traffic.countries, snapshot.traffic.unknown);
+}).catch(() => { byId('map-note').textContent = 'El mapa no se pudo cargar.'; });

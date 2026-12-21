@@ -1,3 +1,9 @@
+import { setTimeout as delay } from 'node:timers/promises';
+
+const FREE_MODEL_PLAN = new Set(['claude-haiku-5.5', 'gpt-6.2-astra', 'gpt-6-luna', 'grok-4.7', 'glm-5.3-flash', 'deepseek-v4.1-flash-1017']);
+const FINAL_FREE_PLAN = new Set(['openai/gpt-6-luna', 'deepseek/deepseek-v4-flash']);
+const NEW_SOURCES = ['freemodel', 'finalrouter', 'unorouter'];
+
 const SOURCES = [
   ['xkiro', 'https://api.xkiro.com/v1/', 'XKIRO_API_KEY'],
   ['tokenharbor', 'https://tokenharbor.ai/v1/', 'TOKENHARBOR_API_KEY'],
@@ -5,12 +11,19 @@ const SOURCES = [
   ['pirouter', 'https://api.pirouter.ai/v1/', 'PIROUTER_API_KEY'],
   ['rerouter', 'https://api.rerouter.dev/v1/', 'REROUTER_API_KEY'],
   ['experiential', 'https://api.experientiallabs.ai/v1/', 'EXPLABS_API_KEY'],
+  ['freemodel', 'https://freemodel.in/v1/', 'FREEMODEL_API_KEY'],
+  ['finalrouter', 'https://finalrouter.com/api/v1/', 'FINALROUTER_API_KEY'],
+  ['unorouter', 'https://api.unorouter.com/v1/', 'UNOROUTER_API_KEY'],
 ];
 const CATALOG_TTL = 60_000;
 
 function isFree(source, entry) {
   if (typeof entry?.id !== 'string' || !/^[a-zA-Z0-9_./:-]{1,180}$/.test(entry.id)) return false;
   if (source === 'tokenharbor') return entry.id.endsWith(':free');
+  if (source === 'freemodel') return entry.type === 'chat' && FREE_MODEL_PLAN.has(entry.id);
+  if (source === 'finalrouter') return FINAL_FREE_PLAN.has(entry.id);
+  if (source === 'unorouter') return entry.id.endsWith(':free') &&
+    entry.supported_endpoint_types?.includes('openai') && !entry.supported_endpoint_types.includes('embedding');
   const price = entry.pricing;
   if (source === 'pirouter') {
     // PiRouter publishes list prices even on its promotional routes. Require
@@ -61,7 +74,11 @@ async function freeCatalog(provider) {
     }
     const value = await response.json();
     if (!Array.isArray(value?.data)) throw new Error('invalid_catalog');
-    const models = new Map(value.data.filter(entry => isFree(provider.id, entry) &&
+    const restricted = provider.id === 'freemodel' ? FREE_MODEL_PLAN : provider.id === 'finalrouter' ? FINAL_FREE_PLAN : null;
+    // These services use the same model IDs for paid and free requests. Serve
+    // only keys whose catalog is still restricted to the documented free plan.
+    const freeData = restricted && value.data.some(entry => !restricted.has(entry.id)) ? [] : value.data;
+    const models = new Map(freeData.filter(entry => isFree(provider.id, entry) &&
       entry.access?.available !== false && !entry.maintenance_until).map(entry => [entry.id, entry]));
     for (const model of provider.results.keys()) {
       if (!models.has(model)) provider.results.delete(model);
@@ -87,9 +104,13 @@ function upstreamId(provider, model) {
 
 function modelIdentity(provider, model) {
   const id = cleanId(model).toLowerCase();
-  if (provider.id === 'rerouter' || provider.id === 'experiential') {
+  if (['rerouter', 'experiential', ...NEW_SOURCES].includes(provider.id)) {
+    if (id === 'claude-haiku-5-5' || id === 'claude-haiku-5.5') return 'anthropic/claude-haiku-5.5';
     if (/^gpt-6(?:\.\d+)?-(luna|sol|astra|terra)$/.test(id)) return 'openai/' + id;
     if (id === 'gemma-4-31b-it') return 'google/' + id;
+    if (id === 'grok-4.7') return 'xai/' + id;
+    if (id === 'glm-5.3-flash') return 'z-ai/' + id;
+    if (id === 'deepseek-v4.1-flash-1017') return 'deepseek/' + id;
     if (id === 'deepseek-v4.1-flash-latest') return 'deepseek/' + id;
     // Other unqualified aliases are provider-specific.
     if (!id.includes('/')) return provider.id + '/' + id;
@@ -100,7 +121,7 @@ function modelIdentity(provider, model) {
 function sameModel(provider, id, value) {
   if (typeof value !== 'string') return false;
   if (value === id || value === upstreamId(provider, id) || cleanId(value) === cleanId(id)) return true;
-  return ['pirouter', 'rerouter', 'experiential'].includes(provider.id) &&
+  return ['pirouter', 'rerouter', 'experiential', ...NEW_SOURCES].includes(provider.id) &&
     (modelIdentity(provider, value) === modelIdentity(provider, id) ||
       (provider.id === 'pirouter' && cleanId(value) === cleanId(id).slice('openai/'.length)));
 }
@@ -117,7 +138,7 @@ async function probe(provider, model, stream, matchesModel) {
       headers: { authorization: 'Bearer ' + provider.key, 'content-type': 'application/json',
         accept: stream ? 'text/event-stream' : 'application/json' },
       body: JSON.stringify({
-        model, stream, max_tokens: 256,
+        model, stream, ...(NEW_SOURCES.includes(provider.id) ? { max_completion_tokens: 512 } : { max_tokens: 256 }),
         messages: [{ role: 'user', content: 'Reply with only the word PONG.' }],
       }),
     });
@@ -163,8 +184,12 @@ export async function verifyFreeProvider(provider) {
     provider.error = undefined;
     provider.testing = true;
     const models = [...(await freeCatalog(provider)).keys()].filter(model => !isVerified(provider, model));
+    if (provider.id === 'unorouter') {
+      const priority = ['claude-haiku-5-5:free', 'gpt-6-luna:free'];
+      models.sort((a, b) => Number(priority.includes(b)) - Number(priority.includes(a)));
+    }
     let next = 0;
-    await Promise.all(Array.from({ length: Math.min(provider.id === 'rerouter' ? 1 : 2, models.length) }, async () => {
+    await Promise.all(Array.from({ length: Math.min(provider.id === 'rerouter' ? 1 : provider.id === 'unorouter' ? 5 : 2, models.length) }, async () => {
       while (next < models.length) {
         const model = models[next++];
         let servedModel;
@@ -179,7 +204,14 @@ export async function verifyFreeProvider(provider) {
           return servedModel === value;
         };
         const upstream = upstreamId(provider, model);
-        const plain = await probe(provider, upstream, false, matchesModel);
+        let plain = provider.results.get(model)?.plain;
+        if (plain !== 'ok') {
+          plain = await probe(provider, upstream, false, matchesModel);
+          provider.results.set(model, { plain, stream: 'not_tested' });
+          if (plain === 'ok' && provider.id === 'unorouter') {
+            await delay(63_000, undefined, { ref: false });
+          }
+        }
         const stream = plain === 'ok' ? await probe(provider, upstream, true, matchesModel) : 'not_tested';
         provider.results.set(model, { plain, stream, ...(servedModel ? { served_model: servedModel } : {}) });
         console.log('[free-model]', provider.id, model, plain, stream);
@@ -200,7 +232,7 @@ function isVerified(provider, model) {
 
 function publicId(provider, model) {
   if (provider.id === 'freeai') return 'freeai/' + model;
-  if (['pirouter', 'rerouter', 'experiential'].includes(provider.id)) return modelIdentity(provider, model);
+  if (['pirouter', 'rerouter', 'experiential', ...NEW_SOURCES].includes(provider.id)) return modelIdentity(provider, model);
   return model;
 }
 
@@ -212,10 +244,10 @@ export function freeModelRoute(providers, id) {
   const preferred = direct[0];
   if (!preferred) return;
   const identity = modelIdentity(preferred.provider, preferred.catalogModel);
-  const fallbacks = routes.filter(route => route.provider !== preferred.provider &&
+  const alternatives = routes.filter(route => route !== preferred && route.provider !== preferred.provider &&
     route.provider.id !== 'freeai' && preferred.provider.id !== 'freeai' &&
     modelIdentity(route.provider, route.catalogModel) === identity);
-  return { ...preferred, fallbacks };
+  return { ...preferred, fallbacks: alternatives };
 }
 
 export function verifiedFreeModels(provider) {

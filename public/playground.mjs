@@ -52,13 +52,13 @@ const names = new Map([
 ]);
 const modelName = id => {
   if (typeof id !== 'string') return '';
-  const label = id.replace(/^(?:freeai|free)\//i, '').replace(/(?::free|-free)$/i, '').replace(/\s*\(free\)$/i, '').replace(/^free[-\s]+/i, '');
+  const label = id.replace(/^(?:(?:freeai|free)\/)+/i, '').replace(/(?::free|-free)$/i, '').replace(/\s*\(free\)$/i, '').replace(/^free[-\s]+/i, '');
   return names.get(id) ?? names.get(label) ?? label;
 };
 const mobile = matchMedia('(max-width: 720px)');
 const chats = loadChats();
 const linkedModel = new URLSearchParams(location.search).get('model');
-let requestedModel = linkedModel && names.has(linkedModel) ? linkedModel : '';
+let requestedModel = linkedModel && /^[\w./:-]{1,180}$/.test(linkedModel) ? linkedModel : '';
 let active = requestedModel ? newConversation(requestedModel) : chats.at(0) ?? newConversation();
 let models = [];
 let job;

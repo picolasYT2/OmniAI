@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#110d0d">
+  <title>Dashboard · Vértice</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <script type="module" src="/dashboard-ui.mjs"></script>
+</head>
+<body>
+  <header class="header">
+    <a class="brand" href="/" aria-label="Inicio de Vértice"><span aria-hidden="true">◒</span> Vértice</a>
+    <nav aria-label="Navegación principal">
+      <a href="#modelos">Modelos</a>
+      <a href="#benchmarks">Benchmarks</a>
+      <a href="#opencode">OpenCode</a>
+    </nav>
+    <a href="/playground" class="primary">Playground <span aria-hidden="true">↗</span></a>
+  </header>
+  <main>
+    <section class="intro" aria-labelledby="title">
+      <div><h1 id="title">Dashboard</h1><p>Estado de la API, modelos y tráfico de Vértice.</p></div>
+      <div class="live"><span id="freshness" role="status">Conectando…</span><button id="refresh" type="button" aria-label="Actualizar datos" title="Actualizar datos">↻</button></div>
+    </section>
+
+    <dl class="metrics">
+      <div><dt>Estado del servicio</dt><dd id="service-status">—</dd><small id="service-note">Esperando la API</small></div>
+      <div><dt>Uptime de la instancia</dt><dd id="uptime">—</dd><small id="started">Desde el último arranque</small></div>
+      <div><dt>Peticiones en 24 h</dt><dd id="requests">—</dd><small id="success-rate">Chat y ejecución de modelos</small></div>
+      <div><dt>RAM del proceso</dt><dd id="ram">—</dd><small id="ram-limit">Memoria residente</small></div>
+      <div><dt>CPU del proceso</dt><dd id="cpu">—</dd><small id="gpu">GPU · sin telemetría del proveedor</small></div>
+    </dl>
+
+    <div class="traffic">
+      <section class="panel globe" aria-labelledby="map-title">
+        <div class="panel-head"><div><h2 id="map-title">Mapa de conexiones</h2><p>Origen aproximado de las peticiones de chat en 24 h.</p></div><span class="map-period">24 h</span></div>
+        <div class="map-stage">
+          <svg id="map" viewBox="0 0 900 425" role="img" aria-label="Mapa de países con flechas hacia Vértice en Oregón">
+            <defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 1 L 9 5 L 0 9 L 2 5 Z" fill="#fc8a72"/></marker></defs>
+            <g id="map-grid"></g><path id="land"></path><g id="routes"></g><g id="map-origin"></g>
+          </svg>
+          <span class="map-label"><i></i> Vértice · Oregón</span>
+        </div>
+        <p id="map-note" class="muted">Esperando datos de conexiones.</p>
+        <ul id="countries" class="countries" aria-label="Peticiones por país"></ul>
+      </section>
+      <section class="panel leaders" aria-labelledby="top-title"><div class="panel-head"><div><h2 id="top-title">Modelos más usados</h2><p>Peticiones en las últimas 24 h.</p></div></div><ol id="top-models"><li class="empty">Esperando métricas.</li></ol></section>
+    </div>
+
+    <section id="modelos" class="panel catalog" aria-labelledby="catalog-title">
+      <div class="panel-head"><div><h2 id="catalog-title">Salud de los modelos</h2><p id="catalog-summary">Esperando el catálogo.</p></div><label class="search"><span class="sr-only">Buscar modelo</span><input id="search" type="search" placeholder="Buscar modelo o proveedor"></label></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th scope="col">Modelo</th><th scope="col">Proveedor</th><th scope="col">Estado</th><th scope="col">Latencia reciente</th><th scope="col">Peticiones</th><th scope="col"><span class="sr-only">Acciones</span></th></tr></thead>
+        <tbody id="model-rows"><tr><td colspan="6" class="empty">Cargando modelos…</td></tr></tbody>
+      </table></div>
+      <div class="table-foot"><p id="catalog-page" class="muted"></p><div><button id="prev" type="button">Anterior</button><button id="next" type="button">Siguiente</button></div></div>
+    </section>
+
+    <div class="bottom">
+      <section class="panel benchmark" id="benchmarks" aria-labelledby="bench-title">
+        <div class="panel-head"><div><h2 id="bench-title">Rendimiento en programación</h2><p>Referencias externas · 21 dic 2026</p></div></div>
+        <div class="segmented" role="group" aria-label="Elegir evaluación">
+          <button type="button" id="agentic" aria-pressed="true">Uso agéntico</button><button type="button" id="coding" aria-pressed="false">Desarrollo web</button>
+        </div>
+        <p id="benchmark-notes" class="muted"></p><ol id="bench-rows"></ol>
+        <a id="benchmark-link" class="text-link" target="_blank" rel="noopener noreferrer"></a>
+      </section>
+      <section class="panel tutorial" id="opencode" aria-labelledby="opencode-title">
+        <div class="panel-head"><div><h2 id="opencode-title">Conectar OpenCode</h2><p>Usá el catálogo de Vértice desde tu proyecto.</p></div></div>
+        <ol>
+          <li><a href="https://opencode.ai/docs/" target="_blank" rel="noopener noreferrer">Instalá OpenCode</a> y abrí una terminal en la carpeta del proyecto.</li>
+          <li>Guardá el archivo <code>opencode.json</code> en esa carpeta. Si ya existe, incorporá solo la configuración de Vértice.</li>
+          <li>Ejecutá <code>opencode</code> y abrí <code>/models</code> para elegir un modelo.</li>
+        </ol>
+        <div class="actions"><a class="primary" href="/dashboard/opencode.json" download="opencode.json">Descargar configuración</a><a class="text-link" href="/#opencode">Ver tutorial completo ↗</a></div>
+      </section>
+    </div>
+  </main>
+  <footer><a href="/">Vértice API</a><p>Las métricas de tráfico se reinician con la instancia de Render. Geolocalización por país con GeoLite2 de <a href="https://www.maxmind.com/" rel="noopener noreferrer">MaxMind</a>.</p><a href="/v1/models">Catálogo JSON ↗</a></footer>
+</body>
+</html>

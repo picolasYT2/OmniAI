@@ -1,3 +1,4 @@
+import { dashboardSnapshot, observeStream, trackRequest } from './dashboard.mjs';
 import { createWorkService, WorkError } from './work/service.mjs';
 import { createFreeProviders, freeModelRoute, stillFree, verifiedFreeModels, verifyFreeProvider } from './free-providers.mjs';
 import { readFile } from 'node:fs/promises';
@@ -28,6 +29,10 @@ const NEMOTRON_MODEL = 'nemotron3-omni-30b';
 const openCodeConfig = await readFile(new URL('./public/opencode.json', import.meta.url), 'utf8');
 const playgroundAssets = new Map(await Promise.all([
   ['/home', 'home.html', 'text/html'],
+  ['/dashboard', 'dashboard.html', 'text/html'],
+  ['/dashboard.css', 'dashboard.css', 'text/css'],
+  ['/dashboard-ui.mjs', 'dashboard-ui.mjs', 'text/javascript'],
+  ['/dashboard-map.json', 'dashboard-map.json', 'application/json'],
   ['/home.css', 'home.css', 'text/css'],
   ['/opencode.json', 'opencode.json', 'application/json'],
   ['/home.mjs', 'home.mjs', 'text/javascript'],
@@ -397,6 +402,8 @@ async function chat(req, res, config) {
     'x-accel-buffering': 'no',
   };
   const timeout = AbortSignal.timeout(config.chatTimeout);
+  const finish = trackRequest(body.model, req);
+  let outcome = 'error';
   const client = new AbortController();
   const abort = () => { if (!res.writableFinished) client.abort(); };
   res.once('close', abort);
@@ -411,7 +418,9 @@ async function chat(req, res, config) {
         throw new ApiError(502, 'invalid_provider_response', provider.id + ' no devolvió una secuencia SSE.');
       }
       res.writeHead(200, sseHeaders);
-      await pipeline(Readable.fromWeb(response.body), res);
+      const monitor = observeStream();
+      await pipeline(Readable.fromWeb(response.body), monitor.stream, res);
+      outcome = monitor.outcome();
       return;
     }
     const result = await response.json();
@@ -419,13 +428,18 @@ async function chat(req, res, config) {
       throw new ApiError(502, 'empty_provider_response', provider.id + ' devolvió una respuesta vacía.');
     }
     sendJson(res, 200, result);
+    outcome = 'ok';
   } catch (error) {
-    if (client.signal.aborted || res.destroyed) return;
+    if (client.signal.aborted || res.destroyed) {
+      if (!timeout.aborted && (!res.headersSent || error.code === 'ERR_STREAM_PREMATURE_CLOSE')) outcome = 'cancelled';
+      return;
+    }
     if (timeout.aborted) throw new ApiError(504, 'provider_timeout', provider.id + ' superó el tiempo de espera.');
     if (error instanceof ApiError) throw error;
     throw new ApiError(502, 'provider_error', 'Falló la conexión o la respuesta de ' + provider.id + '.');
   } finally {
     res.off('close', abort);
+    finish(outcome);
   }
 }
 
@@ -477,6 +491,8 @@ const work = createWorkService({
   },
   async complete(id, messages, signal) {
     const route = resolveModel(config, id);
+    const finish = trackRequest(id);
+    let outcome = 'error';
     try {
       const timeout = AbortSignal.timeout(80_000);
       const response = await callChatRoute(route, AbortSignal.any([signal, timeout]), {
@@ -484,14 +500,50 @@ const work = createWorkService({
       });
       const data = await response.json();
       const text = data.choices?.[0]?.message?.content;
-      if (typeof text === 'string' && text.trim()) return text;
+      if (typeof text === 'string' && text.trim()) { outcome = 'ok'; return text; }
       throw new WorkError(502, 'work_model_empty', 'El modelo devolvió una respuesta vacía.');
     } catch (error) {
+      if (signal.aborted) outcome = 'cancelled';
       if (error instanceof ApiError) throw new WorkError(error.status, error.code, error.message);
       throw error;
+    } finally {
+      finish(outcome);
     }
   },
 });
+const dashboardRegular = new Map();
+let dashboardPending;
+let dashboardRefreshed = 0;
+function dashboardCatalog() {
+  if (!dashboardPending && Date.now() - dashboardRefreshed >= CATALOG_TTL_MS) {
+    const providers = [...config.providers.values()].filter(provider => provider.enabled);
+    dashboardPending = Promise.all(providers.map(async provider => {
+      const catalog = await loadCatalog(provider, config.catalogTimeout);
+      const previous = dashboardRegular.get(provider.id);
+      dashboardRegular.set(provider.id, { state: catalog.state,
+        models: catalog.state === 'unavailable' ? previous?.models ?? [] : catalog.models });
+    })).finally(() => { dashboardRefreshed = Date.now(); dashboardPending = undefined; });
+  }
+  const regular = [...dashboardRegular.values()];
+  const verified = freeProviders.flatMap(verifiedFreeModels);
+  const verifiedIds = new Set(verified.map(model => model.id));
+  const models = [...new Map([...regular.flatMap(entry => entry.models), ...verified]
+    .map(model => [model.id, model])).values()];
+  const offlineIds = new Set(regular.filter(entry => entry.state === 'unavailable').flatMap(entry => entry.models.map(model => model.id)));
+  return { models, verifiedIds, offlineIds, degraded: regular.some(entry => entry.state === 'unavailable') };
+}
+
+function discoveredOpenCode(models) {
+  const example = JSON.parse(openCodeConfig);
+  const staticModels = example.provider.vertice.models;
+  example.provider.vertice.models = Object.fromEntries(models.map(({ id }) => [id,
+    Object.hasOwn(staticModels, id) ? staticModels[id] : {
+      name: id.replace(/^(?:(?:freeai|free)\/)+/i, '').replace(/(?::free|-free)$/i, ''),
+    },
+  ]));
+  return example;
+}
+
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
@@ -501,7 +553,7 @@ const server = createServer(async (req, res) => {
       return;
     }
     const assetPath = path === '/' && req.headers.accept?.includes('text/html') ? '/home' : path;
-    const asset = playgroundAssets.get(assetPath === '/playground/' ? '/playground' : assetPath);
+    const asset = playgroundAssets.get(['/playground/', '/dashboard/'].includes(assetPath) ? assetPath.slice(0, -1) : assetPath);
     if (path === '/') res.setHeader('vary', 'Accept');
     if ((req.method === 'GET' || req.method === 'HEAD') && asset) {
       res.writeHead(200, {
@@ -522,6 +574,21 @@ const server = createServer(async (req, res) => {
         'access-control-allow-headers': 'Authorization, Content-Type',
       });
       res.end();
+      return;
+    }
+    if (req.method === 'GET' && (path === '/v1/dashboard' || path === '/dashboard/opencode.json')) {
+      let catalog = dashboardCatalog();
+      if (!catalog.models.length && dashboardPending) {
+        await Promise.race([dashboardPending, delay(1600, undefined, { ref: false })]);
+        catalog = dashboardCatalog();
+      }
+      if (path === '/dashboard/opencode.json') {
+        if (!catalog.models.length) throw new ApiError(503, 'catalog_unavailable', 'El catálogo todavía se está cargando.');
+        sendJson(res, 200, discoveredOpenCode(catalog.models.filter(model => !catalog.offlineIds.has(model.id))),
+          { 'content-disposition': 'attachment; filename="opencode.json"' });
+      } else {
+        sendJson(res, 200, dashboardSnapshot(catalog.models, catalog.verifiedIds, catalog.degraded, catalog.offlineIds));
+      }
       return;
     }
     if (req.method === 'GET' && (path === '/health' || path === '/')) {
@@ -596,7 +663,7 @@ server.listen(config.port, config.host, () => {
   console.log('Vértice API · http://' + config.host + ':' + config.port);
   for (const provider of freeProviders) {
     void verifyFreeProvider(provider);
-    if (['pirouter', 'rerouter', 'experiential'].includes(provider.id)) {
+    if (['pirouter', 'rerouter', 'experiential', 'freemodel', 'finalrouter', 'unorouter'].includes(provider.id)) {
       setInterval(() => { if (!provider.testing) void verifyFreeProvider(provider); }, 15 * 60_000).unref();
     }
   }
