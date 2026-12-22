@@ -5,12 +5,13 @@ const ui = Object.fromEntries([
   'sidebar', 'scrim', 'menu', 'new-chat', 'search', 'history', 'chat-title', 'model',
   'viewport', 'welcome', 'messages', 'feedback', 'notice', 'retry', 'composer',
   'input', 'send', 'stop', 'catalog-status', 'announcement', 'refresh-models',
-  'image-button', 'gemini-text-only',
+  'image-button', 'gemini-text-only', 'kado-hint',
   'model-picker', 'model-trigger', 'model-logo', 'model-label', 'model-menu',
 ].map(id => [id, byId(id)]));
 
 const storageKey = 'vertice-playground-chats-v1';
 const names = new Map([
+  ['kado', 'Kado · privado'],
   ['openai/gpt-6.3-astra', 'GPT-6.3 Astra'],
   ['openai/gpt-6.2-astra', 'GPT-6.2 Astra'],
   ['openai/gpt-6.2-sol', 'GPT-6.2 Sol'],
@@ -355,7 +356,7 @@ function updateModelPicker() {
   trigger.setAttribute('aria-label', selected ? 'Elegir modelo. Actual: ' + modelName(selected) : 'Elegir modelo');
   updateModelTrigger();
   ui['model-menu'].replaceChildren();
-  for (const model of models) {
+  for (const model of models.filter(id => !inWork() || id !== 'kado')) {
     const button = element('button');
     button.type = 'button';
     button.setAttribute('aria-pressed', String(model === selected));
@@ -380,12 +381,18 @@ function updateModelTrigger() {
 }
 
 export function updateControls() {
+  const kadoChat = !inWork() && ui.model.value === 'kado';
+  ui['kado-hint'].hidden = !kadoChat;
+  if (inWork() && ui.model.value === 'kado') ui.model.value = models.find(id => id !== 'kado') ?? '';
+  const kadoOption = ui.model.querySelector('option[value="kado"]');
+  if (kadoOption) kadoOption.disabled = inWork();
   const geminiChat = !inWork() && ui.model.value.startsWith('gemini/');
   ui['image-button'].hidden = !geminiChat;
   ui['gemini-text-only'].hidden = !geminiChat;
   updateModelTrigger();
   if (inWork()) {
-    ui.model.disabled = !models.length;
+    ui.model.disabled = !models.some(id => id !== 'kado');
+    updateModelPicker();
     document.dispatchEvent(new Event('vertice:work-controls'));
     return;
   }
@@ -409,10 +416,16 @@ async function loadCatalog() {
   updateModelPicker();
   setNotice('');
   try {
-    const result = await fetch('/v1/models', { signal: AbortSignal.timeout(60_000) });
+    const [result, kado] = await Promise.all([
+      fetch('/v1/models', { signal: AbortSignal.timeout(60_000) }),
+      fetch('/v1/kado/status', { signal: AbortSignal.timeout(5000), cache: 'no-store' })
+        .then(r => r.ok ? r.json() : null).catch(() => null),
+    ]);
     const data = await result.json();
     if (!result.ok || !Array.isArray(data?.data)) throw new Error(data?.error?.message);
     const available = [...new Set(data.data.map(row => row?.id).filter(id => typeof id === 'string' && id))];
+    if (kado?.available) available.push('kado');
+    if (!kado?.available && requestedModel === 'kado') setNotice('Kado está en prueba privada. Ingresá como administrador desde el Dashboard y actualizá el catálogo.');
     if (available.length !== models.length || available.some((id, i) => id !== models[i])) {
       const previous = ui.model.value;
       models = available;
@@ -490,7 +503,7 @@ async function generate(chat) {
   ui.announcement.textContent = 'Esperando respuesta de ' + modelName(model) + '.';
   let frame;
   try {
-    const response = await fetch('/v1/chat/completions', {
+    const response = await fetch(model === 'kado' ? '/v1/kado/chat' : '/v1/chat/completions', {
       method: 'POST',
       signal: controller.signal,
       headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
@@ -535,6 +548,7 @@ async function generate(chat) {
 }
 
 export function refreshChatView() {
+  if (active.model === 'kado' && models.includes('kado')) ui.model.value = 'kado';
   renderHistory();
   const follow = nearBottom();
   document.querySelector('.suggestions').hidden = ui.welcome.hidden;
