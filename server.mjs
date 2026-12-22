@@ -620,6 +620,105 @@ function adminLogin(req, res, password) {
   sendJson(res, 200, { ok: true }, { 'set-cookie': 'vertice_admin=' + token + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800' + secure });
 }
 
+
+const kadoKey = process.env.KADO_API_KEY?.trim();
+const kadoUser = process.env.KADO_ADMIN_SAFETY_ID?.trim();
+const kadoConfigured = Boolean(kadoKey && /^usr_[a-f0-9]{32}$/.test(kadoUser ?? ''));
+const kadoState = { ready: false, plain: 'pending', stream: 'pending' };
+let kadoBusy = false;
+
+async function kadoRequest(messages, stream, signal) {
+  return fetch('https://api.kado.so/v1/chat/completions', {
+    method: 'POST', redirect: 'error', signal,
+    headers: { authorization: 'Bearer ' + kadoKey, 'content-type': 'application/json',
+      accept: stream ? 'text/event-stream' : 'application/json' },
+    body: JSON.stringify({ model: 'kado', messages, stream, safety_identifier: kadoUser, max_tokens: 1024 }),
+  });
+}
+
+async function verifyKado() {
+  if (!kadoConfigured) return;
+  const messages = [{ role: 'user', content: 'Reply with only the word PONG.' }];
+  for (const stream of [false, true]) {
+    const mode = stream ? 'stream' : 'plain';
+    try {
+      const response = await kadoRequest(messages, stream, AbortSignal.timeout(45000));
+      if (!response.ok) {
+        kadoState[mode] = 'http_' + response.status;
+        await response.body?.cancel();
+        continue;
+      }
+      if (!stream) {
+        const data = await response.json();
+        kadoState[mode] = /\bPONG\b/i.test(data.choices?.[0]?.message?.content ?? '') ? 'ok' : 'invalid_response';
+      } else {
+        const raw = await response.text();
+        let answer = '', finished = false;
+        for (const line of raw.split('\n')) {
+          if (!line.startsWith('data:')) continue;
+          const item = line.slice(5).trim();
+          if (item === '[DONE]') { finished = true; continue; }
+          const event = JSON.parse(item);
+          if (event.error) throw new Error('invalid_stream');
+          answer += event.choices?.[0]?.delta?.content ?? '';
+        }
+        kadoState[mode] = response.headers.get('content-type')?.startsWith('text/event-stream') && finished &&
+          /\bPONG\b/i.test(answer) ? 'ok' : 'invalid_stream';
+      }
+    } catch { kadoState[mode] = 'provider_error'; }
+  }
+  kadoState.ready = kadoState.plain === 'ok' && kadoState.stream === 'ok';
+  console.log('[kado] private chat QA', kadoState.plain, kadoState.stream);
+}
+
+async function kadoChat(req, res) {
+  if (!adminAuthenticated(req)) throw new ApiError(401, 'admin_required', 'Kado está en prueba privada. Ingresá desde el Dashboard.');
+  if (!kadoState.ready) throw new ApiError(503, 'kado_unavailable', 'Kado todavía no superó las pruebas de conexión.');
+  if (!['same-origin', 'none', undefined].includes(req.headers['sec-fetch-site'])) throw new ApiError(403, 'invalid_origin', 'Abrí el chat desde Vértice.');
+  const body = await readRequest(req);
+  if (body?.model !== 'kado' || !Array.isArray(body.messages) || !body.messages.length || body.messages.length > 100 ||
+      body.messages.some(m => !m || !['user', 'assistant'].includes(m.role) || typeof m.content !== 'string' || !m.content.trim()) ||
+      body.messages.reduce((n,m) => n + m.content.length, 0) > 96000 ||
+      (body.stream !== undefined && typeof body.stream !== 'boolean')) {
+    throw new ApiError(400, 'invalid_request', 'Kado admite conversaciones de texto en Chat.');
+  }
+  if (kadoBusy) throw new ApiError(429, 'kado_busy', 'Ya hay una respuesta de Kado en curso.');
+  kadoBusy = true;
+  const controller = new AbortController();
+  const onClose = () => { if (!res.writableFinished) controller.abort(); };
+  res.once('close', onClose);
+  try {
+    const response = await kadoRequest(body.messages.map(({role,content}) => ({role,content})), Boolean(body.stream),
+      AbortSignal.any([controller.signal, AbortSignal.timeout(90000)]));
+    if (!response.ok) {
+      await response.body?.cancel();
+      const code = response.status === 429 ? 429 : response.status === 403 ? 403 : 502;
+      throw new ApiError(code, 'kado_provider_error', 'Kado devolvió HTTP ' + response.status + '.');
+    }
+    if (body.stream) {
+      if (!response.body || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
+        await response.body?.cancel();
+        throw new ApiError(502, 'kado_invalid_stream', 'Kado no devolvió una respuesta en streaming.');
+      }
+      res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform', 'x-accel-buffering': 'no' });
+      await pipeline(Readable.fromWeb(response.body), res);
+    } else {
+      const data = await response.json();
+      if (typeof data.choices?.[0]?.message?.content !== 'string' || !data.choices[0].message.content.trim()) {
+        throw new ApiError(502, 'kado_empty', 'Kado devolvió una respuesta vacía.');
+      }
+      sendJson(res, 200, data);
+    }
+  } catch (error) {
+    if (controller.signal.aborted || res.destroyed) return;
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(502, 'kado_connection_error', 'Falló la conexión con Kado.');
+  } finally {
+    kadoBusy = false;
+    res.off('close', onClose);
+  }
+}
+
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
@@ -664,6 +763,16 @@ const server = createServer(async (req, res) => {
       const token = (req.headers.cookie ?? '').split(';').map(part => part.trim()).find(part => part.startsWith('vertice_admin='))?.slice(14);
       if (token) adminSessions.delete(token);
       sendJson(res, 200, { ok: true }, { 'set-cookie': 'vertice_admin=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0' });
+      return;
+    }
+    if (path === '/v1/kado/status' && req.method === 'GET') {
+      const isAdmin = adminAuthenticated(req);
+      sendJson(res, 200, isAdmin ? { available: kadoState.ready, mode: 'private', checks: { plain: kadoState.plain, stream: kadoState.stream } }
+        : { available: false, mode: 'private' });
+      return;
+    }
+    if (path === '/v1/kado/chat' && req.method === 'POST') {
+      await kadoChat(req, res);
       return;
     }
     if (path === '/v1/providers' && !adminAuthenticated(req)) {
@@ -785,6 +894,7 @@ const server = createServer(async (req, res) => {
 });
 server.listen(config.port, config.host, () => {
   console.log('Vértice API · http://' + config.host + ':' + config.port);
+  void verifyKado();
   for (const provider of freeProviders) {
     void verifyFreeProvider(provider);
     setInterval(() => { if (!provider.testing) void verifyFreeProvider(provider); }, 15 * 60_000).unref();
