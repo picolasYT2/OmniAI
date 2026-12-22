@@ -2,10 +2,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const FREE_MODEL_PLAN = new Set(['claude-haiku-5.5', 'gpt-6.2-astra', 'gpt-6-luna', 'grok-4.7', 'glm-5.3-flash', 'deepseek-v4.1-flash-1017']);
 const FINAL_FREE_PLAN = new Set(['openai/gpt-6-luna', 'deepseek/deepseek-v4-flash']);
-const NEW_SOURCES = ['freemodel', 'finalrouter', 'unorouter', 'literouter', 'groq', 'sambanova'];
+const NEW_SOURCES = ['freemodel', 'finalrouter', 'unorouter', 'literouter', 'groq', 'sambanova', 'requesty', 'openrouter'];
 
 const DAHL_MODELS = new Set(['MiniMaxAI/MiniMax-M2.7', 'deepseek-ai/DeepSeek-V4-Flash-0731', 'zai-org/GLM-5.3-Flash']);
 const SOURCES = [
+  ['openrouter', 'https://openrouter.ai/api/v1/', 'OPENROUTER_API_KEY'],
+  ['requesty', 'https://router.requesty.ai/v1/', 'REQUESTY_API_KEY'],
   ['groq', 'https://api.groq.com/openai/v1/', 'GROQ_API_KEY'],
   ['xkiro', 'https://api.xkiro.com/v1/', 'XKIRO_API_KEY'],
   ['tokenharbor', 'https://tokenharbor.ai/v1/', 'TOKENHARBOR_API_KEY'],
@@ -22,6 +24,8 @@ export const isQwenModel = id => typeof id === 'string' && /(?:^|[\/_.:-])qwen/i
 
 function isFree(source, entry) {
   if (typeof entry?.id !== 'string' || !/^[a-zA-Z0-9_./:-]{1,180}$/.test(entry.id) || isQwenModel(entry.id)) return false;
+  if (source === 'requesty') return entry.input_price === 0 && entry.output_price === 0 && !/(embed|rerank|audio|image|speech)/i.test(entry.id);
+  if (source === 'openrouter') return entry.id.endsWith(':free') && Number(entry.pricing?.prompt) === 0 && Number(entry.pricing?.completion) === 0 && entry.pricing?.prompt != null && entry.pricing?.completion != null && entry.architecture?.output_modalities?.includes('text');
   if (source === 'dahl') return DAHL_MODELS.has(entry.id);
   if (source === 'groq') return ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'].includes(entry.id);
   if (source === 'sambanova') return ['gpt-oss-120b', 'gemma-4-31B-it'].includes(entry.id);
@@ -245,7 +249,7 @@ export async function verifyFreeProvider(provider) {
       models.sort((a, b) => Number(priority.includes(b)) - Number(priority.includes(a)));
     }
     let next = 0;
-    await Promise.all(Array.from({ length: Math.min(['rerouter', 'literouter'].includes(provider.id) ? 1 : 2, models.length) }, async () => {
+    await Promise.all(Array.from({ length: Math.min(['rerouter', 'literouter', 'openrouter'].includes(provider.id) ? 1 : 2, models.length) }, async () => {
       while (next < models.length) {
         const model = models[next++];
         let servedModel;
