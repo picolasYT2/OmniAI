@@ -6,7 +6,6 @@ const NEW_SOURCES = ['freemodel', 'finalrouter', 'unorouter', 'literouter', 'gro
 
 const DAHL_MODELS = new Set(['MiniMaxAI/MiniMax-M2.7', 'deepseek-ai/DeepSeek-V4-Flash-0731', 'zai-org/GLM-5.3-Flash']);
 const SOURCES = [
-  ['vercel', 'https://ai-gateway.vercel.sh/v1/', 'VERCEL_AI_GATEWAY_API_KEY'],
   ['openrouter', 'https://openrouter.ai/api/v1/', 'OPENROUTER_API_KEY'],
   ['requesty', 'https://router.requesty.ai/v1/', 'REQUESTY_API_KEY'],
   ['groq', 'https://api.groq.com/openai/v1/', 'GROQ_API_KEY'],
@@ -25,19 +24,6 @@ export const isQwenModel = id => typeof id === 'string' && /(?:^|[\/_.:-])qwen/i
 
 function isFree(source, entry) {
   if (typeof entry?.id !== 'string' || !/^[a-zA-Z0-9_./:-]{1,180}$/.test(entry.id) || isQwenModel(entry.id)) return false;
-  // Vercel's included monthly credits are not the same as zero-priced inference.
-  // Only zero-tariff language models are exposed by this public gateway.
-  if (source === 'vercel') {
-    const price = entry.pricing;
-    const zero = value => typeof value === 'number' || (typeof value === 'string' && value.trim() !== '');
-    const zeroRate = value => zero(value) && Number(value) === 0;
-    const allZero = value => value != null && typeof value === 'object'
-      ? Object.keys(value).length > 0 && Object.values(value).every(allZero)
-      : zeroRate(value);
-    return entry.type === 'language' && entry.modalities?.output?.includes('text') &&
-      zeroRate(price?.input) && zeroRate(price?.output) && allZero(price) &&
-      !entry.deprecated_at;
-  }
   if (source === 'requesty') return entry.input_price === 0 && entry.output_price === 0 && !/(embed|rerank|audio|image|speech)/i.test(entry.id);
   if (source === 'openrouter') return entry.id.endsWith(':free') && Number(entry.pricing?.prompt) === 0 && Number(entry.pricing?.completion) === 0 && entry.pricing?.prompt != null && entry.pricing?.completion != null && entry.architecture?.output_modalities?.includes('text');
   if (source === 'dahl') return DAHL_MODELS.has(entry.id);
@@ -198,10 +184,7 @@ async function probe(provider, model, stream, matchesModel) {
       }),
     });
     if (!response.ok) {
-      if (provider.id === 'vercel' && response.status === 403) {
-        const details = await response.json().catch(() => null);
-        if (details?.error?.type === 'customer_verification_required') return 'customer_verification_required';
-      } else if (provider.id === 'unorouter' && response.status === 403) {
+      if (provider.id === 'unorouter' && response.status === 403) {
         const details = await response.json().catch(() => null);
         if (details?.error?.code === 'consent_required') return 'consent_required';
       } else {
@@ -255,7 +238,7 @@ export async function verifyFreeProvider(provider) {
       if (isVerified(provider, model)) return false;
       // A denied or exhausted model is not fixed by hammering the upstream.
       // Check again periodically, but less frequently than transient failures.
-      const permanent = ['http_401', 'http_402', 'http_403', 'consent_required', 'customer_verification_required'];
+      const permanent = ['http_401', 'http_402', 'http_403', 'consent_required'];
       if ([result?.plain, result?.stream].some(code => permanent.includes(code))) {
         return Date.now() - (result.checkedAt ?? 0) >= 60 * 60_000;
       }
@@ -310,7 +293,6 @@ function isVerified(provider, model) {
 }
 
 function publicId(provider, model) {
-  if (provider.id === 'vercel') return cleanId(model);
   if (provider.id === 'dahl') return 'dahl/' + model;
   if (provider.id === 'freeai') return 'freeai/' + model;
   if (['pirouter', 'rerouter', 'experiential', ...NEW_SOURCES].includes(provider.id)) return modelIdentity(provider, model);
