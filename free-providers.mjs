@@ -7,6 +7,8 @@ const NEW_SOURCES = ['freemodel', 'finalrouter', 'unorouter', 'literouter', 'gro
 const DAHL_MODELS = new Set(['MiniMaxAI/MiniMax-M2.7', 'deepseek-ai/DeepSeek-V4-Flash-0731', 'zai-org/GLM-5.3-Flash']);
 const RYNA_MODELS = ["ryna/deepseek-v4.1-flash-1017","ryna/deepseek-v4.1-flash-1017-uncensored","ryna/deepseek-v4.1-flash-1214","ryna/deepseek-v4.1-flash-1214-uncensored","ryna/glm-5.3-flash","ryna/glm-5.3-flash-uncensored","ryna/gpt-6-luna","ryna/mistral-5-flash","ryna/mistral-5-nano","ryna/mistral-large-4","ryna/muse-ember-1.1","ryna/muse-spark-open","ryna/particle-1","ryna/subq-savant-1.4","ryna/subq-savant-1.4-uncensored","ryna/subq-savant-1.5"];
 const SOURCES = [
+  ['inferaft', 'https://inferaft.com/v1/', 'INFERAFT_API_KEY'],
+  ['apinex', 'https://api.apinex.bond/v1/', 'APINEX_API_KEY'],
   ['ryna', 'https://router.rynaqrtz.my.id/v1/', 'RYNA_API_KEY'],
   ['openrouter', 'https://openrouter.ai/api/v1/', 'OPENROUTER_API_KEY'],
   ['requesty', 'https://router.requesty.ai/v1/', 'REQUESTY_API_KEY'],
@@ -25,6 +27,8 @@ const CATALOG_TTL = 60_000;
 export const isQwenModel = id => typeof id === 'string' && /(?:^|[\/_.:-])qwen/i.test(id);
 
 function isFree(source, entry) {
+  if (source === 'inferaft') return entry?.id === 'deepseek-v4.1-flash' && Date.now() < Date.parse('2027-03-31T00:00:00Z');
+  if (source === 'apinex') return typeof entry?.id === 'string' && /^free\/[a-zA-Z0-9_./:-]{1,150}$/.test(entry.id) && !/(embed|rerank|audio|image|speech|decision|jev)/i.test(entry.id);
   if (typeof entry?.id !== 'string' || !/^[a-zA-Z0-9_./:-]{1,180}$/.test(entry.id) || isQwenModel(entry.id)) return false;
   if (source === 'requesty') return entry.input_price === 0 && entry.output_price === 0 && !/(embed|rerank|audio|image|speech)/i.test(entry.id);
   if (source === 'openrouter') return entry.id.endsWith(':free') && Number(entry.pricing?.prompt) === 0 && Number(entry.pricing?.completion) === 0 && entry.pricing?.prompt != null && entry.pricing?.completion != null && entry.architecture?.output_modalities?.includes('text');
@@ -257,12 +261,12 @@ export async function verifyFreeProvider(provider) {
       models.sort((a, b) => Number(priority.includes(b)) - Number(priority.includes(a)));
     }
     let next = 0;
-    await Promise.all(Array.from({ length: Math.min(['rerouter', 'literouter', 'openrouter'].includes(provider.id) ? 1 : 2, models.length) }, async () => {
+    await Promise.all(Array.from({ length: Math.min(['apinex', 'rerouter', 'literouter', 'openrouter'].includes(provider.id) ? 1 : 2, models.length) }, async () => {
       while (next < models.length) {
         const model = models[next++];
         let servedModel;
         const matchesModel = value => {
-          if (isQwenModel(value)) return false;
+          if (provider.id !== 'apinex' && isQwenModel(value)) return false;
           if (provider.id === 'rerouter' && model === 'rerouter-auto:free') {
             return typeof value === 'string' && /^[a-zA-Z0-9_./:-]{1,180}$/.test(value);
           }
@@ -284,7 +288,7 @@ export async function verifyFreeProvider(provider) {
         const stream = plain === 'ok' ? await probe(provider, upstream, true, matchesModel) : 'not_tested';
         provider.results.set(model, { plain, stream, checkedAt: Date.now(), ...(servedModel ? { served_model: servedModel } : {}) });
         console.log('[free-model]', provider.id, provider.slot, model, plain, stream);
-        if (provider.id === 'literouter') await delay(8_000, undefined, { ref: false });
+        if (provider.id === 'literouter' || provider.id === 'apinex') await delay(25_000, undefined, { ref: false });
       }
     }));
   } catch (error) {
@@ -301,6 +305,7 @@ function isVerified(provider, model) {
 }
 
 function publicId(provider, model) {
+  if (['inferaft', 'apinex'].includes(provider.id)) return provider.id + '/' + cleanId(model);
   if (provider.id === 'dahl') return 'dahl/' + model;
   if (provider.id === 'freeai') return 'freeai/' + model;
   if (['pirouter', 'rerouter', 'experiential', ...NEW_SOURCES].includes(provider.id)) return modelIdentity(provider, model);
