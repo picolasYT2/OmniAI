@@ -399,7 +399,7 @@ async function chat(req, res, config) {
   const { provider } = route;
   const imageInput = body.messages.some(message => Array.isArray(message.content) &&
     message.content.some(part => part?.type === 'image_url'));
-  if (imageInput) {
+  if (imageInput && body.model !== 'openai/gpt-6-luna') {
     const gemini = provider.id === 'gemini';
     throw new ApiError(400, 'image_model_unsupported', gemini
       ? 'Gemini en modo invitado solo admite texto'
