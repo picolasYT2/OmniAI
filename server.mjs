@@ -159,6 +159,7 @@ async function callProvider(provider, path, signal, body, catalogModel = body?.m
   }
   const headers = { accept: body?.stream ? 'text/event-stream' : 'application/json' };
   if (provider.key) headers.authorization = 'Bearer ' + provider.key;
+  if (provider.id === 'ryna') headers['x-bf-vk'] = provider.key;
   if (body) headers['content-type'] = 'application/json';
   const url = new URL(path, provider.url);
   const options = {
