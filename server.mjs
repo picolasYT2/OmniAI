@@ -761,7 +761,7 @@ async function puterPublicChat(req, res, body) {
   if (prompt.length > 12000) throw new ApiError(413, 'prompt_too_large', 'El mensaje es demasiado largo.');
   const day = new Date().toISOString().slice(0,10);
   if (day !== puterDay) { puterDay = day; puterCount = 0; }
-  if (puterCount >= 100 || puterActive >= 2) throw new ApiError(429, 'puter_limit', 'Puter alcanzó el límite de uso público.');
+  if (puterCount >= 300 || puterActive >= 2) throw new ApiError(429, 'puter_limit', 'Puter alcanzó el límite de uso público.');
   puterCount++; puterActive++;
   try {
     const reply = await Promise.race([puterClient.ai.chat(prompt, { model: puterModel }), delay(45000).then(() => { throw new Error('timeout'); })]);
