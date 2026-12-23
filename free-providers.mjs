@@ -168,7 +168,7 @@ function modelIdentity(provider, model) {
 
 function sameModel(provider, id, value) {
   if (typeof value !== 'string') return false;
-  if (provider.id === 'ryna' && value === id.replace(/^ryna\//, '')) return true;
+  if (provider.id === 'ryna' && value.replaceAll('.', '-') === id.replace(/^ryna\//, '').replaceAll('.', '-')) return true;
   if (value === id || value === upstreamId(provider, id) || cleanId(value) === cleanId(id)) return true;
   return ['pirouter', 'rerouter', 'experiential', ...NEW_SOURCES].includes(provider.id) &&
     (modelIdentity(provider, value) === modelIdentity(provider, id) ||
@@ -203,10 +203,7 @@ async function probe(provider, model, stream, matchesModel) {
     if (!stream) {
       const data = await response.json();
       if (data.error) return 'provider_response_error';
-      if (!matchesModel(data.model)) {
-        if (provider.id === 'ryna') console.log('[ryna-model-id]', model, typeof data.model === 'string' ? data.model.slice(0, 160) : '(missing)');
-        return 'unexpected_model';
-      }
+      if (!matchesModel(data.model)) return 'unexpected_model';
       const choice = data.choices?.[0];
       if (choice?.finish_reason === 'length' && !replyIsValid(choice?.message?.content)) return 'output_limit';
       return replyIsValid(choice?.message?.content) ? 'ok' : 'invalid_response';
