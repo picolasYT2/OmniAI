@@ -721,6 +721,30 @@ async function kadoChat(req, res) {
 
 const freepiKey = process.env.FREEPI_API_KEY?.trim();
 const freepiConfigured = Boolean(freepiKey);
+
+const veniceGuestState = { status: 'pending', http: null, detail: null };
+async function probeVeniceGuest() {
+  try {
+    const versionResponse = await fetch('https://venice.ai/api/venice/version', { signal: AbortSignal.timeout(8000) });
+    const version = versionResponse.ok ? (await versionResponse.text()).trim().slice(0, 120) : '';
+    const requestId = randomBytes(4).toString('hex');
+    const response = await fetch('https://outerface.venice.ai/api/inference/chat', {
+      method: 'POST', signal: AbortSignal.timeout(25000),
+      headers: { 'content-type': 'application/json', accept: 'text/event-stream', origin: 'https://venice.ai', referer: 'https://venice.ai/', 'x-venice-distinct-id': randomBytes(16).toString('hex'), 'x-venice-request-timestamp-ms': String(Date.now()), 'x-venice-locale': 'en', ...(version && !version.startsWith('{') ? { 'x-venice-version': version } : {}) },
+      body: JSON.stringify({ clientProcessingTime: 1, conversationType: 'text', includeVeniceSystemPrompt: true, isCharacter: false, modelId: 'deepseek-v4-flash', prompt: [{ role: 'user', content: 'Reply with the single word PONG.' }], reasoning: false, requestId, simpleMode: false, systemPrompt: '', temperature: 0, topP: 0.9, userId: 'user_anon_' + randomBytes(8).toString('hex'), webEnabled: false, webScrapeEnabled: false, xSearchEnabled: false }),
+    });
+    veniceGuestState.http = response.status;
+    if (!response.ok) { veniceGuestState.status = 'http_' + response.status; await response.body?.cancel(); return; }
+    let content = '';
+    for await (const chunk of response.body) { content += Buffer.from(chunk).toString('utf8'); if (content.length > 65536) break; }
+    veniceGuestState.status = /"kind"\s*:\s*"content"/.test(content) && /pong/i.test(content) ? 'ok' : 'invalid_response';
+  } catch (error) {
+    veniceGuestState.status = error?.name === 'TimeoutError' ? 'timeout' : 'connection_error';
+    veniceGuestState.detail = String(error?.cause?.code || error?.name || 'error').slice(0, 80);
+  }
+  console.log('[venice-guest-probe]', JSON.stringify(veniceGuestState));
+}
+
 const freepiState = { ready: false, plain: 'pending', stream: 'pending' };
 let freepiBusy = false;
 
@@ -883,6 +907,10 @@ const server = createServer(async (req, res) => {
       await kadoChat(req, res);
       return;
     }
+    if (path === '/v1/venice-guest/status' && req.method === 'GET') {
+      if (!adminAuthenticated(req)) throw new ApiError(401, 'admin_required', 'Ingresá como administrador.');
+      sendJson(res, 200, veniceGuestState); return;
+    }
     if (path === '/v1/freepi/status' && req.method === 'GET') {
       const isAdmin = adminAuthenticated(req);
       sendJson(res, 200, isAdmin ? { available: freepiState.ready, mode: 'private', checks: { plain: freepiState.plain, stream: freepiState.stream } }
@@ -1014,6 +1042,7 @@ server.listen(config.port, config.host, () => {
   console.log('Vértice API · http://' + config.host + ':' + config.port);
   void verifyKado();
   void verifyFreepi();
+  void probeVeniceGuest();
   for (const provider of freeProviders) {
     void verifyFreeProvider(provider);
     setInterval(() => { if (!provider.testing) void verifyFreeProvider(provider); }, 15 * 60_000).unref();
