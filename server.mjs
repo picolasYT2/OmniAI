@@ -394,6 +394,7 @@ async function chat(req, res, config) {
       (body.stream !== undefined && typeof body.stream !== 'boolean')) {
     throw new ApiError(400, 'invalid_request', 'Enviá model, messages y, opcionalmente, stream como booleano.');
   }
+  if (body.model === puterPublicId) { await puterPublicChat(req, res, body); return; }
   const route = resolveModel(config, body.model);
   const { provider } = route;
   const imageInput = body.messages.some(message => Array.isArray(message.content) &&
@@ -750,6 +751,32 @@ async function probeVeniceGuest() {
 const puterState = { ready: false, status: 'pending' };
 let puterClient;
 const puterModel = 'deepseek/deepseek-v4.1-flash';
+const puterPublicId = 'puter/deepseek-v4.1-flash';
+let puterDay = '', puterCount = 0, puterActive = 0;
+async function puterPublicChat(req, res, body) {
+  if (!puterState.ready) throw new ApiError(503, 'puter_unavailable', 'Puter no está disponible.');
+  if (body.messages.some(m => !['system','user','assistant'].includes(m.role) || typeof m.content !== 'string') || body.tools?.length)
+    throw new ApiError(400, 'unsupported_input', 'Puter admite mensajes de texto en esta ruta.');
+  const prompt = body.messages.map(m => m.role + ': ' + m.content).join('\\n');
+  if (prompt.length > 12000) throw new ApiError(413, 'prompt_too_large', 'El mensaje es demasiado largo.');
+  const day = new Date().toISOString().slice(0,10);
+  if (day !== puterDay) { puterDay = day; puterCount = 0; }
+  if (puterCount >= 100 || puterActive >= 2) throw new ApiError(429, 'puter_limit', 'Puter alcanzó el límite de uso público.');
+  puterCount++; puterActive++;
+  try {
+    const reply = await Promise.race([puterClient.ai.chat(prompt, { model: puterModel }), delay(45000).then(() => { throw new Error('timeout'); })]);
+    const content = reply?.message?.content;
+    if (typeof content !== 'string' || !content) throw new Error('empty');
+    const base = { id: 'chatcmpl-' + randomBytes(8).toString('hex'), created: Math.floor(Date.now()/1000), model: puterPublicId };
+    if (body.stream) {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+      for (const [delta, finish_reason] of [[{ role: 'assistant', content }, null], [{}, 'stop']])
+        res.write('data: ' + JSON.stringify({ ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason }] }) + '\\n\\n');
+      res.end('data: [DONE]\\n\\n');
+    } else sendJson(res, 200, { ...base, object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }] });
+  } catch { throw new ApiError(502, 'puter_error', 'Puter no pudo responder.'); }
+  finally { puterActive--; }
+}
 async function initPuter() {
   if (!process.env.PUTER_AUTH_TOKEN) { puterState.status = 'not_configured'; return; }
   try {
@@ -1029,7 +1056,7 @@ const server = createServer(async (req, res) => {
       }
       sendJson(res, 200, {
         object: 'list',
-        data: [...new Map([...catalogs.flatMap(catalog => catalog.models), ...freeModels].map(model => [model.id, model])).values()],
+        data: [...new Map([...catalogs.flatMap(catalog => catalog.models), ...freeModels, ...(puterState.ready ? [{ id: puterPublicId, object: 'model', owned_by: 'puter' }] : [])].map(model => [model.id, model])).values()],
       });
       return;
     }
