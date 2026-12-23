@@ -746,6 +746,29 @@ async function probeVeniceGuest() {
   console.log('[venice-guest-probe]', JSON.stringify(veniceGuestState));
 }
 
+
+const puterState = { ready: false, status: 'pending' };
+let puterClient;
+const puterModel = 'deepseek/deepseek-v4.1-flash';
+async function initPuter() {
+  if (!process.env.PUTER_AUTH_TOKEN) { puterState.status = 'not_configured'; return; }
+  try {
+    const { init } = await import('@heyputer/puter.js/src/init.cjs');
+    puterClient = init(process.env.PUTER_AUTH_TOKEN);
+    const reply = await Promise.race([puterClient.ai.chat('Reply only PONG.', { model: puterModel }), delay(45000).then(() => { throw new Error('timeout'); })]);
+    puterState.ready = /PONG/i.test(reply?.message?.content ?? '');
+    puterState.status = puterState.ready ? 'ok' : 'invalid_response';
+  } catch { puterState.status = 'connection_or_auth_error'; }
+}
+async function puterChat(req, res) {
+  if (!adminAuthenticated(req)) throw new ApiError(401, 'admin_required', 'Puter requiere acceso privado.');
+  if (!puterState.ready) throw new ApiError(503, 'puter_unavailable', 'Puter no está disponible.');
+  const body = await readRequest(req);
+  if (typeof body.prompt !== 'string' || body.prompt.length > 12000) throw new ApiError(400, 'invalid_prompt', 'Prompt inválido.');
+  const reply = await puterClient.ai.chat(body.prompt, { model: puterModel });
+  sendJson(res, 200, { text: reply?.message?.content ?? '' });
+}
+
 const freepiState = { ready: false, plain: 'pending', stream: 'pending' };
 let freepiBusy = false;
 
@@ -912,6 +935,11 @@ const server = createServer(async (req, res) => {
       if (!adminAuthenticated(req)) throw new ApiError(401, 'admin_required', 'Ingresá como administrador.');
       sendJson(res, 200, veniceGuestState); return;
     }
+    if (path === '/v1/puter/status' && req.method === 'GET') {
+      if (!adminAuthenticated(req)) throw new ApiError(401, 'admin_required', 'Acceso privado.');
+      sendJson(res, 200, puterState); return;
+    }
+    if (path === '/v1/puter/chat' && req.method === 'POST') { await puterChat(req, res); return; }
     if (path === '/v1/freepi/status' && req.method === 'GET') {
       const isAdmin = adminAuthenticated(req);
       sendJson(res, 200, isAdmin ? { available: freepiState.ready, mode: 'private', checks: { plain: freepiState.plain, stream: freepiState.stream } }
@@ -1043,6 +1071,7 @@ server.listen(config.port, config.host, () => {
   console.log('Vértice API · http://' + config.host + ':' + config.port);
   void verifyKado();
   void verifyFreepi();
+  void initPuter();
   void probeVeniceGuest();
   for (const provider of freeProviders) {
     void verifyFreeProvider(provider);
