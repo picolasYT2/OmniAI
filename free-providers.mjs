@@ -168,6 +168,7 @@ function modelIdentity(provider, model) {
 
 function sameModel(provider, id, value) {
   if (typeof value !== 'string') return false;
+  if (provider.id === 'ryna' && value === id.replace(/^ryna\//, '')) return true;
   if (value === id || value === upstreamId(provider, id) || cleanId(value) === cleanId(id)) return true;
   return ['pirouter', 'rerouter', 'experiential', ...NEW_SOURCES].includes(provider.id) &&
     (modelIdentity(provider, value) === modelIdentity(provider, id) ||
