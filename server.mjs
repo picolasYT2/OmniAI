@@ -757,7 +757,7 @@ async function puterPublicChat(req, res, body) {
   if (!puterState.ready) throw new ApiError(503, 'puter_unavailable', 'Puter no está disponible.');
   if (body.messages.some(m => !['system','user','assistant'].includes(m.role) || typeof m.content !== 'string') || body.tools?.length)
     throw new ApiError(400, 'unsupported_input', 'Puter admite mensajes de texto en esta ruta.');
-  const prompt = body.messages.map(m => m.role + ': ' + m.content).join('\\n');
+  const prompt = body.messages.map(m => m.role + ': ' + m.content).join('\n');
   if (prompt.length > 12000) throw new ApiError(413, 'prompt_too_large', 'El mensaje es demasiado largo.');
   const day = new Date().toISOString().slice(0,10);
   if (day !== puterDay) { puterDay = day; puterCount = 0; }
@@ -771,8 +771,8 @@ async function puterPublicChat(req, res, body) {
     if (body.stream) {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
       for (const [delta, finish_reason] of [[{ role: 'assistant', content }, null], [{}, 'stop']])
-        res.write('data: ' + JSON.stringify({ ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason }] }) + '\\n\\n');
-      res.end('data: [DONE]\\n\\n');
+        res.write('data: ' + JSON.stringify({ ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason }] }) + '\n\n');
+      res.end('data: [DONE]\n\n');
     } else sendJson(res, 200, { ...base, object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }] });
   } catch { throw new ApiError(502, 'puter_error', 'Puter no pudo responder.'); }
   finally { puterActive--; }
