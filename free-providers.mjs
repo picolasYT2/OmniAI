@@ -5,7 +5,9 @@ const FINAL_FREE_PLAN = new Set(['openai/gpt-6-luna', 'deepseek/deepseek-v4-flas
 const NEW_SOURCES = ['freemodel', 'finalrouter', 'unorouter', 'literouter', 'groq', 'sambanova', 'requesty', 'openrouter'];
 
 const DAHL_MODELS = new Set(['MiniMaxAI/MiniMax-M2.7', 'deepseek-ai/DeepSeek-V4-Flash-0731', 'zai-org/GLM-5.3-Flash']);
+const RYNA_MODELS = ["ryna/deepseek-v4.1-flash-1017","ryna/deepseek-v4.1-flash-1017-uncensored","ryna/deepseek-v4.1-flash-1214","ryna/deepseek-v4.1-flash-1214-uncensored","ryna/glm-5.3-flash","ryna/glm-5.3-flash-uncensored","ryna/gpt-6-luna","ryna/mistral-5-flash","ryna/mistral-5-nano","ryna/mistral-large-4","ryna/muse-ember-1.1","ryna/muse-spark-open","ryna/particle-1","ryna/subq-savant-1.4","ryna/subq-savant-1.4-uncensored","ryna/subq-savant-1.5"];
 const SOURCES = [
+  ['ryna', 'https://router.rynaqrtz.my.id/v1/', 'RYNA_API_KEY'],
   ['openrouter', 'https://openrouter.ai/api/v1/', 'OPENROUTER_API_KEY'],
   ['requesty', 'https://router.requesty.ai/v1/', 'REQUESTY_API_KEY'],
   ['groq', 'https://api.groq.com/openai/v1/', 'GROQ_API_KEY'],
@@ -92,6 +94,11 @@ async function checkDahlBalance(provider) {
 async function freeCatalog(provider) {
   if (provider.catalog?.expiresAt > Date.now()) return provider.catalog.models;
   provider.pendingCatalog ??= (async () => {
+    if (provider.id === 'ryna') {
+      const models = new Map(RYNA_MODELS.map(id => [id, { id }]));
+      provider.catalogInfo = { total: models.size, eligible: models.size };
+      provider.catalog = { models, expiresAt: Date.now() + CATALOG_TTL }; provider.error = undefined; return models;
+    }
     if (provider.id === 'dahl') await checkDahlBalance(provider);
     const response = await fetch(new URL('models', provider.url), {
       headers: { authorization: 'Bearer ' + provider.key },
@@ -176,7 +183,7 @@ async function probe(provider, model, stream, matchesModel) {
     const signal = AbortSignal.timeout(35_000);
     const response = await fetch(new URL('chat/completions', provider.url), {
       method: 'POST', redirect: 'error', signal,
-      headers: { authorization: 'Bearer ' + provider.key, 'content-type': 'application/json',
+      headers: { authorization: 'Bearer ' + provider.key, ...(provider.id === 'ryna' ? { 'x-bf-vk': provider.key } : {}), 'content-type': 'application/json',
         accept: stream ? 'text/event-stream' : 'application/json' },
       body: JSON.stringify({
         model, stream, ...(['freemodel', 'unorouter'].includes(provider.id) ? { max_completion_tokens: 1024 } : { max_tokens: 1024 }),
