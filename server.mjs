@@ -69,10 +69,10 @@ class ApiError extends Error {
 
 function readConfig(env) {
   const providers = new Map();
-  for (const id of ['gpt', 'gemini', 'nvidia', 'notrack', 'ovh']) {
+  for (const id of ['gpt', 'gemini', 'nvidia', 'notrack', 'ovh', 'aihorde']) {
     const prefix = id.toUpperCase().replaceAll('-', '_');
     const key = (id === 'nvidia' || id === 'ovh' ? env.OVH_AI_ENDPOINTS_ACCESS_TOKEN : env[prefix + '_API_KEY'])?.trim();
-    const base = id === 'notrack' ? (key ? 'https://api.notrack.ai/v1' : '') :
+    const base = id === 'aihorde' ? 'https://oai.aihorde.net/v1' : id === 'notrack' ? (key ? 'https://api.notrack.ai/v1' : '') :
       id === 'nvidia' || id === 'ovh' ? OVH_BASE :
         env[prefix + '_BASE_URL']?.trim();
     const filter = env[prefix + '_MODELS']?.split(',').map(value => value.trim()).filter(Boolean);
@@ -86,7 +86,7 @@ function readConfig(env) {
     }
     providers.set(id, {
       id, enabled: true, url, key,
-      allowedModels: id === 'gpt' ? new Set([GPT_MODEL]) :
+      allowedModels: id === 'aihorde' ? new Set(['koboldcpp/G4-MeroMero-26B-A4B-it-uncensored-heretic.i1-IQ4_XS']) : id === 'gpt' ? new Set([GPT_MODEL]) :
         id === 'nvidia' ? new Set([NEMOTRON_MODEL]) :
           id === 'notrack' ? new Set(['notrack-uncensored']) :
           // Duck y GLM solo exponen los IDs que pasaron las pruebas (DUCK_MODELS); sin lista no muestra ninguno.
