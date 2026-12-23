@@ -5,13 +5,14 @@ const ui = Object.fromEntries([
   'sidebar', 'scrim', 'menu', 'new-chat', 'search', 'history', 'chat-title', 'model',
   'viewport', 'welcome', 'messages', 'feedback', 'notice', 'retry', 'composer',
   'input', 'send', 'stop', 'catalog-status', 'announcement', 'refresh-models',
-  'image-button', 'gemini-text-only', 'kado-hint',
+  'image-button', 'gemini-text-only', 'kado-hint', 'freepi-hint',
   'model-picker', 'model-trigger', 'model-logo', 'model-label', 'model-menu',
 ].map(id => [id, byId(id)]));
 
 const storageKey = 'vertice-playground-chats-v1';
 const names = new Map([
   ['kado', 'Kado · privado'],
+  ['freepi/deepseek-v4.1-flash', 'DeepSeek V4.1 Flash · Freepi (privado)'],
   ['openai/gpt-6.3-astra', 'GPT-6.3 Astra'],
   ['openai/gpt-6.2-astra', 'GPT-6.2 Astra'],
   ['openai/gpt-6.2-sol', 'GPT-6.2 Sol'],
@@ -56,6 +57,8 @@ const modelName = id => {
   const label = id.replace(/^(?:(?:freeai|free)\/)+/i, '').replace(/(?::free|-free)$/i, '').replace(/\s*\(free\)$/i, '').replace(/^free[-\s]+/i, '');
   return names.get(id) ?? names.get(label) ?? label;
 };
+const isPrivateChat = id => id === 'kado' || id === 'freepi/deepseek-v4.1-flash';
+let freepiConsent = false;
 const mobile = matchMedia('(max-width: 720px)');
 const chats = loadChats();
 const linkedModel = new URLSearchParams(location.search).get('model');
@@ -356,7 +359,7 @@ function updateModelPicker() {
   trigger.setAttribute('aria-label', selected ? 'Elegir modelo. Actual: ' + modelName(selected) : 'Elegir modelo');
   updateModelTrigger();
   ui['model-menu'].replaceChildren();
-  for (const model of models.filter(id => !inWork() || id !== 'kado')) {
+  for (const model of models.filter(id => !inWork() || !isPrivateChat(id))) {
     const button = element('button');
     button.type = 'button';
     button.setAttribute('aria-pressed', String(model === selected));
@@ -381,17 +384,17 @@ function updateModelTrigger() {
 }
 
 export function updateControls() {
-  const kadoChat = !inWork() && ui.model.value === 'kado';
+  const kadoChat = !inWork() && isPrivateChat(ui.model.value);
   ui['kado-hint'].hidden = !kadoChat;
-  if (inWork() && ui.model.value === 'kado') ui.model.value = models.find(id => id !== 'kado') ?? '';
-  const kadoOption = ui.model.querySelector('option[value="kado"]');
-  if (kadoOption) kadoOption.disabled = inWork();
+  if (inWork() && ui.model.value === 'kado') ui.model.value = models.find(id => !isPrivateChat(id)) ?? '';
+  ui['freepi-hint'].hidden = inWork() || ui.model.value !== 'freepi/deepseek-v4.1-flash';
+  for (const opt of ui.model.options) if (isPrivateChat(opt.value)) opt.disabled = inWork();
   const geminiChat = !inWork() && ui.model.value.startsWith('gemini/');
   ui['image-button'].hidden = !geminiChat;
   ui['gemini-text-only'].hidden = !geminiChat;
   updateModelTrigger();
   if (inWork()) {
-    ui.model.disabled = !models.some(id => id !== 'kado');
+    ui.model.disabled = !models.some(id => !isPrivateChat(id));
     updateModelPicker();
     document.dispatchEvent(new Event('vertice:work-controls'));
     return;
@@ -416,15 +419,19 @@ async function loadCatalog() {
   updateModelPicker();
   setNotice('');
   try {
-    const [result, kado] = await Promise.all([
+    const [result, kado, freepi] = await Promise.all([
       fetch('/v1/models', { signal: AbortSignal.timeout(60_000) }),
       fetch('/v1/kado/status', { signal: AbortSignal.timeout(5000), cache: 'no-store' })
+        .then(r => r.ok ? r.json() : null).catch(() => null),
+      fetch('/v1/freepi/status', { signal: AbortSignal.timeout(5000), cache: 'no-store' })
         .then(r => r.ok ? r.json() : null).catch(() => null),
     ]);
     const data = await result.json();
     if (!result.ok || !Array.isArray(data?.data)) throw new Error(data?.error?.message);
     const available = [...new Set(data.data.map(row => row?.id).filter(id => typeof id === 'string' && id))];
     if (kado?.available) available.push('kado');
+    if (freepi?.available) available.push('freepi/deepseek-v4.1-flash');
+    if (!freepi?.available && requestedModel === 'freepi/deepseek-v4.1-flash') setNotice('Freepi es privado. Ingresá como administrador desde el Dashboard y actualizá el catálogo.');
     if (!kado?.available && requestedModel === 'kado') setNotice('Kado está en prueba privada. Ingresá como administrador desde el Dashboard y actualizá el catálogo.');
     if (available.length !== models.length || available.some((id, i) => id !== models[i])) {
       const previous = ui.model.value;
@@ -490,6 +497,10 @@ async function consumeStream(response, onText) {
 async function generate(chat) {
   if (job || !ui.model.value || chat !== active) return;
   const model = ui.model.value;
+  if (model === 'freepi/deepseek-v4.1-flash' && !freepiConsent) {
+    freepiConsent = window.confirm('Freepi puede conservar, utilizar para entrenamiento y licenciar tus conversaciones. Usa la cuota de tu cuenta y no es ilimitado. No envíes secretos ni datos personales. ¿Aceptás sus condiciones y política de privacidad?');
+    if (!freepiConsent) { setNotice('No se envió nada a Freepi.'); return; }
+  }
   const messages = chat.messages.map(({ role, content }) => ({
     role, content: role === 'assistant' ? parseAnswer(content, false).text : content,
   })).filter(message => message.content);
@@ -503,11 +514,11 @@ async function generate(chat) {
   ui.announcement.textContent = 'Esperando respuesta de ' + modelName(model) + '.';
   let frame;
   try {
-    const response = await fetch(model === 'kado' ? '/v1/kado/chat' : '/v1/chat/completions', {
+    const response = await fetch(model === 'kado' ? '/v1/kado/chat' : model === 'freepi/deepseek-v4.1-flash' ? '/v1/freepi/chat' : '/v1/chat/completions', {
       method: 'POST',
       signal: controller.signal,
       headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
-      body: JSON.stringify({ model, messages, stream: true }),
+      body: JSON.stringify({ model, messages, stream: true, ...(model === 'freepi/deepseek-v4.1-flash' ? { consent: freepiConsent } : {}) }),
     });
     if (!response.ok) {
       const data = await response.json().catch(() => null);
@@ -548,7 +559,7 @@ async function generate(chat) {
 }
 
 export function refreshChatView() {
-  if (active.model === 'kado' && models.includes('kado')) ui.model.value = 'kado';
+  if (isPrivateChat(active.model) && models.includes(active.model)) ui.model.value = active.model;
   renderHistory();
   const follow = nearBottom();
   document.querySelector('.suggestions').hidden = ui.welcome.hidden;
